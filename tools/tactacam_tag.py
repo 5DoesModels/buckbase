@@ -26,10 +26,13 @@ SPECIES = {
     "nine-banded armadillo": "Armadillo", "virginia opossum": "Opossum",
     "eastern gray squirrel": "Squirrel", "fox squirrel": "Squirrel", "sciuridae family": "Squirrel",
     "eastern cottontail": "Rabbit", "sylvilagus species": "Rabbit", "leporidae family": "Rabbit",
-    "domestic dog": "Dog", "domestic cat": "Cat", "domestic cattle": "Cattle", "domestic horse": "Horse",
+    "domestic dog": "Dog", "domestic cat": "Cat", "domestic horse": "Horse",
+    # On this camp's cameras the model calls black feral hogs "cattle" or "peccary" — they're hogs.
+    "domestic cattle": "Hog", "bovidae family": "Hog", "peccary family": "Hog", "tayassuidae family": "Hog", "collared peccary": "Hog",
+    "canidae family": "Coyote", "canine family": "Coyote", "sciurus species": "Squirrel", "procyonidae family": "Raccoon",
     "human": "People", "vehicle": "People",
 }
-GENERIC = {"animal", "mammal", "artiodactyla order", "bovidae family", "no cv result", "carnivorous mammal"}
+GENERIC = {"animal", "mammal", "artiodactyla order", "no cv result", "carnivorous mammal"}
 DET_MIN = 0.25       # detector confidence to count something as present
 COUNT_MIN = 0.5      # confidence to count an individual animal
 
