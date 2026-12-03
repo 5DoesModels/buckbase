@@ -65,6 +65,7 @@ function vHome(){
   const alerts=homeAlerts(c,R,upcoming);
   return shell('home',`
   ${homeSetup(c)}
+  ${alerts.length?`<section class="alerts" aria-label="Heads up">${alerts.map(([k,t,h,ic],i)=>`<${h?`a href="#${h}"`:'div'} class="alert a-${k}" style="animation-delay:${i*60}ms"><span class="aic">${{rain:'🌧',wind:'💨',cam:'📷',bat:'🔋',sd:'💾',plan:'📋'}[ic]||'⚠'}</span><span class="grow">${esc(t)}</span>${h?`<span class="chev">${I.chev}</span>`:''}</${h?'a':'div'}>`).join('')}</section>`:''}
   ${pending.filter(()=>false).map(p=>`<div class="card pulse" style="margin-bottom:16px;border:2px solid var(--cu)"><div class="row sp nw"><div><h2>How was your hunt?</h2><p class="mut">${esc(sesLabel(c,p.ymd,p.session))} · ${p.standIds.map(id=>esc(standById(c,id)?.name||'Removed stand')).join(', ')}</p></div></div>
    <div class="row" style="margin-top:12px"><button class="btn cu grow" data-act="checkin" data-id="${p.id}">Log it — 20 seconds</button><button class="btn" data-act="skipCheckin" data-id="${p.id}">Later</button></div></div>`).join('')}
   <section class="hero" aria-labelledby="hh">${R.wind?`<canvas class="wind" data-deg="${Math.round(R.wind.deg)}" data-mph="${R.wind.spd}" aria-hidden="true"></canvas>`:''}
@@ -79,7 +80,7 @@ function vHome(){
       <p class="sm mut" style="margin-top:8px">${prov('comp','Calculated from sun position')} *Louisiana rule: ½ hour before sunrise to ½ hour after sunset. Confirm current LDWF rules.</p>
     </div><div>
       <div class="row sp"><h3>Top picks</h3><span class="sm mut">fit score, not odds</span></div>
-      ${top.length&&R.wind?top.map((x,i)=>`<a class="toppick" href="#stand-${esc(x.stand.id)}"><span class="rank">${i+1}</span><div class="grow"><b>${esc(x.stand.name)}</b><div class="sm mut">${esc((x.reasons[0]||['',''])[1])+(x.flags.length?` · ${x.flags.length} caution${x.flags.length>1?'s':''}`:'')}</div></div><div class="fit"><b data-count="${x.fit}">${x.fit}</b><small class="mut">/100</small></div></a>`).join('')
+      ${top.length&&R.wind?top.map((x,i)=>`<a class="toppick" href="#stand-${esc(x.stand.id)}"><span class="rank">${i+1}</span><div class="grow"><b>${esc(x.stand.name)}</b><div class="sm mut">${esc((x.reasons[0]||['',''])[1])+(x.flags.length?` · ${x.flags.length} caution${x.flags.length>1?'s':''}`:'')}</div>${(()=>{const h=standHeat(c,x.stand).filter(z=>z[0]!=='mut')[0];return h?`<div class="heat"><span class="hchip h-${h[0]}"><i>${h[1]}</i>${esc(h[2].split(' — ')[0])}</span></div>`:''})()}</div><div class="fit"><b data-count="${x.fit}">${x.fit}</b><small class="mut">/100</small></div></a>`).join('')
         :`<p class="mut" style="padding:12px 0">Picks need a wind direction.</p>`}
       <a class="btn big cu" href="#pick" data-act="pickFrom" data-y="${ymd}" data-s="${ses}" style="margin-top:12px">${I.pick}Pick my stand</a>
       <button class="btn ghost loghunt" data-act="logHunt">Hunted today? Log it — 20 seconds</button>
@@ -90,7 +91,7 @@ function vHome(){
   ${(c.wanted||[]).some(w=>w.status==='Wanted')?`<section class="sec"><div class="sech"><h2>Wanted</h2><a href="#wanted">Board</a></div><div class="wstripx">${c.wanted.filter(w=>w.status==='Wanted').map((w,i)=>wPoster(c,w,i)).join('')}</div></section>`:''}
   ${homeComing(c)}
 
-  ${alerts.length?`<section class="sec"><div class="sech"><h2>Alerts</h2></div><div class="list">${alerts.map(([k,t,h])=>`<${h?`a href="#${h}"`:'div'} class="li"><span style="color:var(--${k==='warn'?'warn':k==='bad'?'bad':'unk'})">${SI[k]}</span><span class="grow">${esc(t)}</span>${h?`<span class="chev">${I.chev}</span>`:''}</${h?'a':'div'}>`).join('')}</div></section>`:''}
+  ${''&&alerts.length?`<section class="sec"><div class="sech"><h2>Alerts</h2></div><div class="list">${alerts.map(([k,t,h])=>`<${h?`a href="#${h}"`:'div'} class="li"><span style="color:var(--${k==='warn'?'warn':k==='bad'?'bad':'unk'})">${SI[k]}</span><span class="grow">${esc(t)}</span>${h?`<span class="chev">${I.chev}</span>`:''}</${h?'a':'div'}>`).join('')}</div></section>`:''}
 
   <section class="sec"><div class="sech"><h2>Recent deer activity</h2><a href="#wildlife">Wildlife</a></div>
     ${recent.length?`<div class="list">${recent.map(r=>activityRow(c,r)).join('')}</div>`:`<div class="empty">No observations yet.</div>`}
@@ -101,12 +102,18 @@ function vHome(){
 </section>`);
 }
 function homeAlerts(c,R,upcoming){
-  const a=[];
-  if(R.wind&&R.wind.shift)a.push(['warn',`Wind shifts ${R.wind.shift.from} → ${R.wind.shift.to} during this hunt`,'pick']);
-  if(R.wind&&R.wind.pop>=50)a.push(['warn',`Rain chance ${R.wind.pop}% during this hunt`,null]);
-  for(const p of upcoming){const b=briefing(c,p,wxFor(c));for(const ch of b.changes)a.push(['warn',`${sesLabel(c,p.ymd,p.session)} plan: ${ch}`,'plans'])}
-  const off=c.cameras.filter(x=>x.status==='Offline');if(off.length)a.push(['unk',`${off.length} camera${off.length>1?'s':''} offline (${off.map(x=>x.name).join(', ')})`,'cameras']);
-  return a.slice(0,5);
+  const a=[];const T=now();
+  // weather first
+  if(R.wind&&R.wind.pop>=40)a.push(['bad',`Rain ${R.wind.pop}% during this hunt`,null,'rain']);
+  else if(!c.demo&&c.fc&&c.fc.hours){const h=c.fc.hours.find(h=>h.t>T&&h.t<T+36*HOUR&&(h.pop||0)>=40);if(h)a.push(['warn',`Rain ${h.pop}% around ${fDay(h.t,c.tz)} ${fTime(h.t,c.tz)}`,null,'rain'])}
+  if(R.wind&&R.wind.gust>=22)a.push(['warn',`Gusty — up to ${R.wind.gust} mph during this hunt`,'pick','wind']);
+  if(R.wind&&R.wind.shift)a.push(['warn',`Wind shifts ${R.wind.shift.from} → ${R.wind.shift.to} during this hunt`,'pick','wind']);
+  // cameras
+  const off=c.cameras.filter(x=>x.status==='Offline');if(off.length)a.push(['bad',`${off.length} camera${off.length>1?'s':''} offline: ${off.map(x=>x.name).join(', ')}`,'cameras','cam']);
+  const bat=c.cameras.filter(x=>x.status!=='Offline'&&x.battery!=null&&x.battery<=30);if(bat.length)a.push(['warn',`Low battery: ${bat.map(x=>`${x.name} ${x.battery}%`).join(', ')}`,'cameras','bat']);
+  const sd=c.cameras.filter(x=>x.sdUsed!=null&&x.sdUsed>=90);if(sd.length)a.push(['warn',`SD card almost full: ${sd.map(x=>x.name).join(', ')}`,'cameras','sd']);
+  for(const p of upcoming){const b=briefing(c,p,wxFor(c));for(const ch of b.changes)a.push(['warn',`${sesLabel(c,p.ymd,p.session)} plan: ${ch}`,'plans','plan'])}
+  return a.slice(0,4);
 }
 function activityRow(c,r){
   const s=standById(c,r.standId);
@@ -115,6 +122,22 @@ function activityRow(c,r){
 }
 
 /* ============ STAND PICKER ============ */
+/* Hot / cold streaks and other heads-ups for one stand, from camera photos and the kill log. */
+function heatMap(c){const T=now();const k=c._heatK;if(c._heat&&k===c.records.length+'|'+Math.floor(T/HOUR))return c._heat;
+  const week={},last={},buck={};for(const r of c.records){if(r.kind!=='camera'||!r.standId||r.species!=='Deer')continue;if(r.t>T-7*DAY)week[r.standId]=(week[r.standId]||0)+(r.count||1);
+    last[r.standId]=Math.max(last[r.standId]||0,r.t);if((r.labels||[]).includes('Buck')&&r.t>T-7*DAY&&(!buck[r.standId]||r.t>buck[r.standId].t))buck[r.standId]=r}
+  const camSt=new Set(c.cameras.filter(x=>x.standId).map(x=>x.standId));const vals=[...camSt].map(id=>week[id]||0).sort((a,b)=>a-b);
+  const hot=vals.length>=3?vals[Math.floor(vals.length*.75)]:Infinity;c._heat={week,last,buck,camSt,hot,n:vals.length};c._heatK=c.records.length+'|'+Math.floor(T/HOUR);return c._heat}
+function standHeat(c,s){const H=heatMap(c),T=now(),out=[];
+  const kill=allKills(c).find(k=>k.standId===s.id&&k.t>T-10*DAY);if(kill)out.push(['bad','🎯',`Deer killed here ${fAgo(kill.t)}${kill.by?' by '+kill.by:''} — may be pressured`]);
+  if(!H.camSt.has(s.id)){out.push(['mut','📷','No camera here — no photo data']);return out}
+  const w=H.week[s.id]||0;
+  if(w>0&&w>=H.hot)out.push(['hot','🔥',`Hot: ${w} deer on camera this week — one of the busiest stands`]);
+  else if(w>0)out.push(['ok','🦌',`${w} deer on camera this week`]);
+  else{const L=H.last[s.id];out.push(['cold','🧊',L?`Cold: no deer on camera in ${Math.max(1,Math.round((T-L)/DAY))} days`:'Cold: no deer on camera yet'])}
+  const b=H.buck[s.id];if(b)out.push(['hot','🦌',`Buck on camera ${fAgo(b.t)}${b.buckName?` — “${b.buckName}”`:b.points?` (${b.points} pt)`:''}`]);
+  return out}
+const heatChips=(c,s)=>{const h=standHeat(c,s);return h.length?`<div class="heat">${h.map(([k,i,t])=>`<span class="hchip h-${k}"><i>${i}</i>${esc(t)}</span>`).join('')}</div>`:''};
 function vPick(){
   const c=camp();const ns=nextSession(c);UI.pickYmd=UI.pickYmd||ns.ymd;UI.pickSes=UI.pickSes||ns.ses;
   const R=rankStands(c,UI.pickYmd,UI.pickSes,wxFor(c));
@@ -123,7 +146,8 @@ function vPick(){
   const card=(x,i,grp)=>{const s=x.stand,saved=sl.includes(s.id);
     return `<article class="res ${grp==='rec'&&i===0?'top1':''}"><div class="resh"><span class="rank num n2">${grp==='rec'?i+1:'–'}</span><div class="grow">
       <div class="row sp nw"><h3 style="font-size:20px">${esc(s.name)}</h3>${x.fit!=null&&!x.excluded?`<div class="fit"><b data-count="${x.fit}">${x.fit}</b><small class="mut">fit /100</small></div>`:''}</div>
-      <div class="sm mut">Tier ${esc(s.tier)} · ${esc(s.type)} · ${s.travel} min from camp</div>
+      <div class="sm mut">Tier ${esc(s.tier)} · ${esc(s.type)}${s.travel?` · ${s.travel} min from camp`:''}</div>
+      ${heatChips(c,s)}
       ${x.excluded?statusBox('bad','Not available',x.excluded):''}
       ${x.fit!=null&&!x.excluded?`<div class="meter" aria-hidden="true"><i style="width:${x.fit}%"></i></div>`:''}
       ${why([...x.reasons.slice(0,3),...x.flags])}
@@ -297,7 +321,7 @@ function vStand(id){
   const recs=c.records.filter(r=>r.standId===id&&r.kind!=='camera').slice(0,8);
   const camRecs=c.records.filter(r=>r.standId===id&&r.kind==='camera'&&r.species==='Deer'&&r.t>now()-14*DAY);
   const saved=c.shortlist.includes(id);
-  return shell('stand',`${head(s.name,`Tier ${esc(s.tier)} · ${esc(s.type)} · ${s.travel} min from camp`,'stands','Stand directory')}
+  return shell('stand',`${head(s.name,`Tier ${esc(s.tier)} · ${esc(s.type)} · ${s.travel?s.travel+' min from camp':'time from camp not set'}`,'stands','Stand directory')}
   <div class="row">${srcChip(s)}${s.condition!=='Good'?stat(s.condition==='Unsafe'?'bad':'warn',s.condition):''}</div>
   <div class="acts">
     <button class="btn cu" data-act="logRec" data-k="harvest" data-id="${esc(id)}">${I.target}Add kill</button>
@@ -315,7 +339,9 @@ function vStand(id){
      ${x?(x.excluded?statusBox('bad','Not available',x.excluded):`<div class="row sp" style="margin-top:8px"><span class="mut">Fit score</span><span class="num n2">${x.fit??'—'}<span class="sm mut">/100</span></span></div>${why([...x.reasons,...x.flags])}${x.leave?`<p style="margin-top:10px"><b>Leave camp by ${fTime(x.leave,c.tz)}</b></p>`:''}`):''}
      ${R.hrs.length?`<div style="margin-top:12px">${windStrip(R.hrs,c,s)}</div>`:''}</section>
   </div>
-  <section class="sec"><div class="sech"><h2>Access</h2></div><dl class="kv card"><dt>Route</dt><dd>${esc(s.route||'Not entered')}</dd><dt>Travel</dt><dd>${s.travel} min</dd>
+  <section class="sec"><div class="sech"><h2>Access</h2></div><dl class="kv card"><dt>From camp</dt><dd>${s.travel?`<b>${s.travel} min</b>${s.travelBy?' · '+esc(s.travelBy.toLowerCase()):''}`:'<span class="mut">Not saved yet</span>'} <button class="linkbtn" data-act="travelSet" data-id="${esc(s.id)}">${s.travel?'Change':'Add'}</button></dd>
+   ${(()=>{const rt=standRoute(c,s);return rt?`<dt>Distance</dt><dd>${rt.mi} mi${rt.onTrail?' by trail':''} · about ${walkMin(rt)} min walking <button class="linkbtn" data-act="routeOnMap" data-id="${esc(s.id)}">Show the way on the map</button></dd>`:''})()}
+   <dt>Route notes</dt><dd>${esc(s.route||'Not entered')}</dd>
     <dt>GPS</dt><dd>${standLL(s)?`${standLL(s).lat.toFixed(5)}, ${standLL(s).lng.toFixed(5)} · <a href="${gmapsAt(standLL(s).lat,standLL(s).lng)}" target="_blank" rel="noopener">Google Maps</a> · <a href="${gmapsTo(standLL(s).lat,standLL(s).lng)}" target="_blank" rel="noopener">Directions</a>`:'Not entered'}</dd>${s.distMi!=null?`<dt>From camp</dt><dd>${s.distMi} mi straight line</dd>`:''}<dt>Map link</dt><dd>${/^https?:\/\//i.test(s.link)?`<a href="${esc(s.link)}" target="_blank" rel="noopener">Open saved link</a>`:'None'}</dd>${s.notes?`<dt>Notes</dt><dd>${esc(s.notes)}</dd>`:''}</dl></section>
   <section class="sec"><div class="sech"><h2>Linked equipment</h2></div><div class="grid2">
     ${f?feederCard(c,f):`<div class="empty">No feeder assigned.</div>`}
@@ -367,6 +393,7 @@ function vMap(){
   const noLoc=c.stands.filter(s=>s.lat==null);const lines=c.geo.lines||[];const creeks=lines.filter(l=>l.kind==='creek').length;
   const st=UI.mapStyle||'topo';
   return shell('map',`<div class="row sp" style="margin-bottom:12px"><div><h1 style="font-size:clamp(26px,5vw,36px)">Property map</h1><p class="mut sm">${c.stands.length-noLoc.length} of ${c.stands.length} stands placed · ${creeks} creek line${creeks===1?'':'s'}</p></div></div>
+  <div class="lmfind">${standPick(c,'mapfind',UI.routeTo||'','','Find a stand…')}</div>
   <div class="lmwrap">
    <div id="livemap" class="lmap"><div class="lmload">Loading map…</div></div>
    <div class="lmtop"><div class="seg lmseg" role="group" aria-label="Map style">${LM_STYLES.map(([k,t])=>`<button data-act="mlStyle" data-k="${k}" aria-pressed="${st===k}">${t}</button>`).join('')}</div></div>
@@ -378,6 +405,7 @@ function vMap(){
    <div class="tracebar" id="tracebar" hidden></div>
    <div class="tilenote" id="tilenote" hidden>Map and satellite photos are blocked in this Claude preview. They'll load on your own BuckBase site (Cloudflare).</div>
   </div>
+  <div id="routecard">${routeCard(c)}</div>
   <div class="maptools">
    <button class="btn cu" data-act="mlAddStand">${I.plus}Add a stand</button>
    <button class="btn ${UI.editStands?'on':''}" data-act="mlEditStands" aria-pressed="${!!UI.editStands}">${I.pin}${UI.editStands?'Done moving':'Move or delete stands'}</button>
@@ -1378,7 +1406,7 @@ async function initLiveMap(c){
     style:{version:8,sources:{
       sat:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Imagery © Esri, Maxar, Earthstar Geographics'},
       topo:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Map © Esri'},
-      polys:{type:'geojson',data:D.polys},lines:{type:'geojson',data:D.lines},draft:{type:'geojson',data:D.draft}},
+      polys:{type:'geojson',data:D.polys},lines:{type:'geojson',data:D.lines},draft:{type:'geojson',data:D.draft},route:{type:'geojson',data:routeGeo(c)}},
      layers:[{id:'bg',type:'background',paint:{'background-color':sat?'#2F3A2C':cv('--surf2')}},
       {id:'sat',type:'raster',source:'sat',layout:{visibility:st==='sat'?'visible':'none'}},
       {id:'topo',type:'raster',source:'topo',layout:{visibility:st==='topo'?'visible':'none'},paint:{'raster-opacity':dark?.75:1}},
@@ -1389,6 +1417,9 @@ async function initLiveMap(c){
       {id:'water-c',type:'line',source:'lines',filter:['==',['get','kind'],'creek'],layout:lineCap,paint:{'line-color':'#6FA3C9','line-width':['interpolate',['linear'],['zoom'],13,5,18,16],'line-opacity':['case',['==',['get','inter'],1],.22,.38]}},
       {id:'water',type:'line',source:'lines',filter:['==',['get','kind'],'creek'],layout:lineCap,paint:{'line-color':sat?'#8EC5EA':'#3E6E91','line-width':['interpolate',['linear'],['zoom'],13,2,18,5]}},
       {id:'water-flow',type:'line',source:'lines',filter:['==',['get','kind'],'creek'],layout:{'line-cap':'round'},paint:{'line-color':'#ffffff','line-width':1.5,'line-opacity':.85,'line-dasharray':[0,4,3]}},
+      {id:'route-case',type:'line',source:'route',layout:lineCap,paint:{'line-color':'#20252B','line-width':['interpolate',['linear'],['zoom'],13,6,18,13],'line-opacity':.55}},
+      {id:'route',type:'line',source:'route',layout:lineCap,paint:{'line-color':'#F2C14E','line-width':['interpolate',['linear'],['zoom'],13,3.5,18,8]}},
+      {id:'route-ants',type:'line',source:'route',layout:lineCap,paint:{'line-color':'#20252B','line-width':['interpolate',['linear'],['zoom'],13,1.5,18,3],'line-dasharray':[0,2,2]}},
       {id:'hit',type:'line',source:'lines',paint:{'line-color':'#000','line-width':22,'line-opacity':0}},
       {id:'draft',type:'line',source:'draft',filter:['==',['geometry-type'],'LineString'],layout:lineCap,paint:{'line-color':'#F2C14E','line-width':4}},
       {id:'draft-pt',type:'circle',source:'draft',filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':6,'circle-color':'#fff','circle-stroke-color':'#B07A00','circle-stroke-width':3}}]}});
@@ -1398,7 +1429,8 @@ async function initLiveMap(c){
   map.touchZoomRotate.disableRotation();
   map.on('error',e=>{if(e&&(e.sourceId==='sat'||e.sourceId==='topo')&&!UI.tilesBlocked){UI.tilesBlocked=true;const n=$('#tilenote');if(n)n.hidden=false}});
   map.on('moveend',()=>{UI.mapView={center:map.getCenter().toArray(),zoom:map.getZoom()}});
-  map.on('load',()=>{lmMarkers(c);if(UI.tilesBlocked){const n=$('#tilenote');if(n)n.hidden=false}lmApplyLayers();
+  map.on('load',()=>{lmMarkers(c);if(UI.routeTo)setTimeout(()=>lmFitRoute(c),60);
+    if(!RM()){const seqA=[[0,2,2],[.5,2,1.5],[1,2,1],[1.5,2,.5],[2,2,0],[0,.5,2,1.5],[0,1,2,1],[0,1.5,2,.5]];let ia=0,la=0;const stepA=t=>{if(!LM||LM.map!==map)return;if(t-la>110){la=t;ia=(ia+1)%seqA.length;try{if(UI.routeTo)map.setPaintProperty('route-ants','line-dasharray',seqA[ia])}catch(e){return}}requestAnimationFrame(stepA)};requestAnimationFrame(stepA)}if(UI.tilesBlocked){const n=$('#tilenote');if(n)n.hidden=false}lmApplyLayers();
     if(!RM()){const seq=[[0,4,3],[.5,4,2.5],[1,4,2],[1.5,4,1.5],[2,4,1],[2.5,4,.5],[3,4,0],[0,.5,3,3.5],[0,1,3,3],[0,1.5,3,2.5],[0,2,3,2],[0,2.5,3,1.5],[0,3,3,1],[0,3.5,3,.5]];let i=0,last=0;
       const step=t=>{if(!LM||LM.map!==map)return;if(t-last>90){last=t;i=(i+1)%seq.length;try{map.setPaintProperty('water-flow','line-dasharray',seq[i])}catch(e){return}}requestAnimationFrame(step)};requestAnimationFrame(step)}});
   map.on('mouseenter','hit',()=>{if(!UI.trace&&!UI.setCamp)map.getCanvas().style.cursor='pointer'});map.on('mouseleave','hit',()=>{map.getCanvas().style.cursor=''});
@@ -1417,6 +1449,29 @@ async function initLiveMap(c){
       <div class="lmkinds">${[['creek','Creek / water'],['trail','Trail'],['road','Road']].map(([k,t])=>`<button class="btn ${l.kind===k?'on':''}" data-act="mlLineKind" data-i="${f.properties.i}" data-k="${k}">${t}</button>`).join('')}<button class="btn ghost" data-act="mlLineKind" data-i="${f.properties.i}" data-k="remove">Remove</button></div>`).addTo(map);
   });
 }
+/* ---- route from camp to a stand ---- */
+function standRoute(c,s){const cp=campPt(c);if(!cp||!s||s.lat==null)return null;const k=[cp.lat,cp.lng,s.lat,s.lng,(c.geo.lines||[]).length].join();
+  c._rt=c._rt||{};if(c._rt[k]!==undefined)return c._rt[k];const r=routeOnTrails(c.geo,cp,{lat:s.lat,lng:s.lng})||{pts:[[cp.lng,cp.lat],[s.lng,s.lat]],onTrail:0,off:+distMi(cp,s).toFixed(2),mi:+distMi(cp,s).toFixed(2),direct:+distMi(cp,s).toFixed(2)};
+  return c._rt[k]=r}
+function routeGeo(c){const s=UI.routeTo&&standById(c,UI.routeTo);const r=s&&standRoute(c,s);return {type:'FeatureCollection',features:r?[{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:r.pts}}]:[]}}
+function routeCard(c){const s=UI.routeTo&&standById(c,UI.routeTo);if(!s)return '';const cp=campPt(c);
+  if(s.lat==null)return `<div class="rcard">${SI.unk} <b>${esc(s.name)}</b> isn't on the map yet. Open the stand → Edit stand → paste its coordinates.</div>`;
+  if(!cp)return `<div class="rcard">${SI.unk} Set the camp spot (button below) to see the way from camp to <b>${esc(s.name)}</b>.</div>`;
+  const r=standRoute(c,s);const est=walkMin(r);
+  return `<div class="rcard"><div class="row sp nw"><div><div class="sm mut">Camp → stand</div><h2 style="font-size:20px">${esc(s.name)}</h2></div><button class="btn ghost" data-act="mlRouteClear" aria-label="Clear route">${I.close}</button></div>
+   <div class="rstats"><div><b>${r.mi}</b><span>miles</span></div><div><b>${est}</b><span>min walk (est.)</span></div><div><b>${s.travel?s.travel:'—'}</b><span>min — your camp's time</span></div></div>
+   <p class="sm mut">${r.onTrail?`${r.onTrail} mi on trails and roads${r.off>.03?`, ${r.off} mi through the woods`:''}.`:'No trails connect here, so this is a straight line.'} Estimates assume 2.5 mph on trails, 1.5 mph off.</p>
+   <div class="row" style="margin-top:8px"><button class="btn" data-act="travelSet" data-id="${esc(s.id)}">${I.edit}${s.travel?'Change':'Save'} your time</button><a class="btn ghost" href="#stand-${esc(s.id)}">Open stand</a><a class="btn ghost" href="${gmapsTo(s.lat,s.lng)}" target="_blank" rel="noopener">${I.pin}Google Maps</a></div></div>`}
+function lmFitRoute(c){if(!LM)return;const src=LM.map.getSource('route');if(src)src.setData(routeGeo(c));const s=standById(c,UI.routeTo);const r=s&&standRoute(c,s);
+  if(r){let w=180,e=-180,so=90,n=-90;r.pts.forEach(([x,y])=>{w=Math.min(w,x);e=Math.max(e,x);so=Math.min(so,y);n=Math.max(n,y)});LM.map.fitBounds([[w,so],[e,n]],{padding:{top:90,bottom:50,left:50,right:60},maxZoom:17.5,duration:RM()?0:900})}
+  else if(s&&s.lat!=null)LM.map.flyTo({center:[s.lng,s.lat],zoom:Math.max(LM.map.getZoom(),16.5),duration:RM()?0:900});
+  const rc=$('#routecard');if(rc)rc.innerHTML=routeCard(c)}
+function travelDialog(c,s){const r=standRoute(c,s);const est=walkMin(r);
+  openDialog(`Time to ${s.name}`,`<p class="mut" style="margin-top:10px">How long does it really take from camp? BuckBase uses this to tell you when to leave.</p>
+   ${fld('travel','Minutes from camp',s.travel||est||'','number','min="0" max="240" inputmode="numeric" required')}
+   ${sel('travelBy','Usually by',['Walking','ATV / side-by-side','Truck','Truck, then walk'],s.travelBy||'Walking')}
+   ${est?`<p class="hint">Map estimate: about ${est} min walking (${r.mi} mi).</p>`:''}`,
+   {submit:'Save',onSubmit:v=>{s.travel=Math.max(0,Math.min(240,+v.travel||0));s.travelBy=v.travelBy;s.edited=true;toast(`${s.name}: ${s.travel} min from camp`);setTimeout(()=>{const rc=$('#routecard');if(rc)rc.innerHTML=routeCard(c)},0)}})}
 function lmMarkers(c){
   if(!LM)return;LM.markers.forEach(m=>m.remove());LM.markers=[];const map=LM.map;
   const ns=nextSession(c);const R=rankStands(c,ns.ymd,ns.ses,wxFor(c));const by={};R.all.forEach(x=>by[x.stand.id]=x);
@@ -1431,7 +1486,7 @@ function lmMarkers(c){
       new maplibregl.Popup({offset:26,maxWidth:'270px',className:'lmpop'}).setLngLat([s.lng,s.lat]).setHTML(`<b style="font-size:17px">${esc(s.name)}</b>
        <div class="sm mut">Tier ${esc(s.tier)} · ${esc(s.type)}${s.distMi!=null?` · ${s.distMi} mi from camp`:''}</div>
        ${x?(x.excluded?`<div class="sm" style="color:var(--bad);margin-top:4px">${esc(x.excluded)}</div>`:x.fit!=null?`<div class="sm" style="margin-top:4px"><b>${x.fit}</b>/100 fit ${esc(sesLabel(c,ns.ymd,ns.ses).toLowerCase())}</div>`:''):''}
-       <div class="lmkinds"><a class="btn pri" href="#stand-${esc(s.id)}">Open stand</a><a class="btn" href="${gmapsTo(s.lat,s.lng)}" target="_blank" rel="noopener">Directions</a></div>`).addTo(map)});
+       <div class="lmkinds"><button class="btn cu" data-act="mlRoute" data-id="${esc(s.id)}">Route from camp</button><a class="btn pri" href="#stand-${esc(s.id)}">Open stand</a></div>`).addTo(map)});
     const mk=add(el,[s.lng,s.lat],'k-stand');
     if(UI.editStands){mk.setDraggable(true);mk.on('dragend',()=>{const ll=mk.getLngLat();s.lat=+ll.lat.toFixed(6);s.lng=+ll.lng.toFixed(6);s.coords=`${s.lat}, ${s.lng}`;s.edited=true;
       const cp=campPt(c);if(cp){s.distMi=+distMi(cp,s).toFixed(2);s.crossing=false}syncStandXY(c);save();toast(`${s.name} moved`)})}});
@@ -2085,6 +2140,10 @@ const A={
   tacImport:()=>{if(!camp().cameras.length)return cameraDialog(camp());tacDialog(camp())},
   tacAll:el=>{TAC.items.forEach(it=>it.species=el.dataset.t);dlg.close();tacTag(camp())},
   camMatch:()=>camMatchDialog(camp()),
+  mlRoute:el=>{UI.routeTo=el.dataset.id;document.querySelectorAll('.maplibregl-popup').forEach(p=>p.remove());const box=$('.lmfind [data-ta]');if(box){const st=standById(camp(),UI.routeTo);box.querySelector('.ta-in').value=st?st.name:'';box.querySelector('input[type=hidden]').value=UI.routeTo}lmFitRoute(camp())},
+  mlRouteClear:()=>{UI.routeTo=null;const box=$('.lmfind [data-ta]');if(box){box.querySelector('.ta-in').value='';box.querySelector('input[type=hidden]').value='';box.classList.remove('set')}lmFitRoute(camp())},
+  travelSet:el=>{const c=camp();travelDialog(c,standById(c,el.dataset.id))},
+  routeOnMap:el=>{UI.routeTo=el.dataset.id;location.hash='map'},
   editCam:el=>{const c=camp();cameraDialog(c,el.dataset.id?c.cameras.find(k=>k.id===el.dataset.id):null)},
   delCam:el=>{const c=camp(),k=c.cameras.find(x=>x.id===el.dataset.id);dlg.close();confirmDialog(`Remove ${k.name}?`,'Its photos and detections stay in the records.','Remove',()=>{c.cameras=c.cameras.filter(x=>x!==k);c.stands.forEach(s=>{if(s.cameraId===k.id)s.cameraId=null})})},
   tacUseCamp:()=>{STORE.tacCamp=camp().id;applyTacSync();save();render();toast('Tactacam photos now show in this camp')},
@@ -2219,6 +2278,7 @@ document.addEventListener('change',e=>{const el=e.target;
   else if(el.dataset.act==='wantedPhotos'){const c=camp(),w=c.wanted.find(x=>x.id===el.dataset.id);const files=[...el.files];const ids=files.map(()=>newId('ph'));w.photos=[...(w.photos||[]),...ids];w.edited=true;save();toast('Saving photos…');storePhotos(files,ids)}
   else if(el.dataset.act==='killPhotos'){const c=camp(),r=c.records.find(x=>x.id===el.dataset.id);const files=[...el.files];const ids=files.map(()=>newId('ph'));r.harvest.photos=[...(r.harvest.photos||[]),...ids];save();toast('Saving photos…');storePhotos(files,ids).then(()=>killDetail(c,r))}
   else if(el.dataset.act==='wxIn'){UI.wx[el.dataset.k]=el.value;render();const n=document.getElementById(el.id);n&&n.focus()}});
+document.addEventListener('ta-change',e=>{const box=e.target;if(!box.closest||!box.closest('.lmfind'))return;const id=box.querySelector('input[type=hidden]').value;UI.routeTo=id||null;lmFitRoute(camp())});
 document.addEventListener('focusin',e=>{const el=e.target;if(el.classList&&el.classList.contains('ta-in')){taRender(el.closest('[data-ta]'),el.value===''?'':'');setTimeout(()=>el.select&&el.select(),0)}});
 document.addEventListener('focusout',e=>{const el=e.target;if(!el.classList||!el.classList.contains('ta-in'))return;const box=el.closest('[data-ta]');setTimeout(()=>{if(box.contains(document.activeElement))return;box.querySelector('.ta-list').hidden=true;
   const c=camp();const hid=box.querySelector('input[type=hidden]');const st=standById(c,hid.value);if(el.value.trim()===''){hid.value='';box.classList.remove('set')}else if(!st||st.name!==el.value){const m=standSuggest(c,el.value,1)[0];if(m)taPick(box,m.id);else{el.value=st?st.name:'';}}},150)});

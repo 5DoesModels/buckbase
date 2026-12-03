@@ -167,3 +167,39 @@ function parseTiff(v,t){
     if(g[2]&&g[4]){let lat=dms(g[2]),lng=dms(g[4]);if(g[1]&&str({...g[1],cnt:2})==='S')lat=-lat;if(g[3]&&str({...g[3],cnt:2})==='W')lng=-lng;if(lat&&lng)out.gps={lat,lng}}}catch(e){}}
   return out;
 }
+
+/* ---------- Route from camp to a stand along your trails and roads ----------
+   Builds a graph from trail/road lines (densified every ~20 m; vertices within ~25 m of each other
+   are joined so crossing trails connect), then finds the shortest walk. Off-trail legs (camp → nearest
+   trail, trail → stand) count 1.6× so the route prefers trails. Returns null if there's nothing to route on. */
+function routeOnTrails(geo,from,to){
+  const lines=(geo&&geo.lines||[]).filter(l=>l.kind==='trail'||l.kind==='road');
+  const P=[],adj=[],key=new Map();const OFF=1.6,STEP=0.0125,JOIN=0.0155; // miles
+  const node=(lng,lat)=>{const k=lng.toFixed(6)+','+lat.toFixed(6);let i=key.get(k);if(i==null){i=P.length;P.push({lng,lat});adj.push([]);key.set(k,i)}return i};
+  const link=(a,b,w)=>{if(a===b)return;adj[a].push([b,w]);adj[b].push([a,w])};
+  for(const l of lines){let prev=null;for(let j=0;j<l.pts.length;j++){const [lng,lat]=l.pts[j];
+      if(prev!==null){const a=P[prev],d=distMi(a,{lng,lat});const n=Math.max(1,Math.ceil(d/STEP));let last=prev;
+        for(let k=1;k<=n;k++){const t=k/n;const id=node(a.lng+(lng-a.lng)*t,a.lat+(lat-a.lat)*t);link(last,id,d/n);last=id}prev=last}
+      else prev=node(lng,lat)}}
+  if(!P.length)return null;
+  // join nearby vertices (grid buckets ~30 m)
+  const cell=0.0003,grid=new Map(),gk=(x,y)=>x+'|'+y;
+  P.forEach((p,i)=>{const k=gk(Math.floor(p.lng/cell),Math.floor(p.lat/cell));(grid.get(k)||grid.set(k,[]).get(k)).push(i)});
+  P.forEach((p,i)=>{const cx=Math.floor(p.lng/cell),cy=Math.floor(p.lat/cell);for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)for(const j of grid.get(gk(cx+dx,cy+dy))||[]){if(j<=i)continue;const d=distMi(p,P[j]);if(d<JOIN&&!adj[i].some(e=>e[0]===j))link(i,j,d)}});
+  const S=P.length,T=S+1;P.push(from,to);adj.push([],[]);
+  const near=(pt,k)=>P.slice(0,S).map((p,i)=>[i,distMi(pt,p)]).sort((a,b)=>a[1]-b[1]).slice(0,k);
+  for(const [i,d] of near(from,4)){adj[S].push([i,d*OFF]);adj[i].push([S,d*OFF])}
+  for(const [i,d] of near(to,4)){adj[T].push([i,d*OFF]);adj[i].push([T,d*OFF])}
+  const direct=distMi(from,to);adj[S].push([T,direct*OFF]);
+  // Dijkstra with a small binary heap
+  const dist=new Float64Array(P.length).fill(Infinity),prv=new Int32Array(P.length).fill(-1),h=[[0,S]];dist[S]=0;
+  const push=x=>{h.push(x);let i=h.length-1;while(i){const p=(i-1)>>1;if(h[p][0]<=h[i][0])break;[h[p],h[i]]=[h[i],h[p]];i=p}};
+  const pop=()=>{const top=h[0],last=h.pop();if(h.length){h[0]=last;let i=0;for(;;){const l=2*i+1,r=l+1;let m=i;if(l<h.length&&h[l][0]<h[m][0])m=l;if(r<h.length&&h[r][0]<h[m][0])m=r;if(m===i)break;[h[m],h[i]]=[h[i],h[m]];i=m}}return top};
+  while(h.length){const [d,u]=pop();if(d>dist[u])continue;if(u===T)break;for(const [v,w] of adj[u]){const nd=d+w;if(nd<dist[v]){dist[v]=nd;prv[v]=u;push([nd,v])}}}
+  if(!isFinite(dist[T]))return null;
+  const path=[];for(let u=T;u!==-1;u=prv[u])path.push(u);path.reverse();
+  let onTrail=0,off=0;for(let i=1;i<path.length;i++){const a=path[i-1],b=path[i];const d=distMi(P[a],P[b]);if(a>=S||b>=S)off+=d;else onTrail+=d}
+  return {pts:path.map(i=>[P[i].lng,P[i].lat]),onTrail:+onTrail.toFixed(2),off:+off.toFixed(2),mi:+(onTrail+off).toFixed(2),direct:+direct.toFixed(2)};
+}
+/* Walking estimate: 2.5 mph on trails/roads, 1.5 mph through the woods. */
+function walkMin(r){return r?Math.max(1,Math.round(r.onTrail/2.5*60+r.off/1.5*60)):null}
