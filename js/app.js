@@ -1291,7 +1291,8 @@ function applyTacSync(){
       if(fromCam.length)labels=fromCam;
       else if(ai){lrn=(ai.u||ai.s==='Animal')?learned(k.name,ai.s,night):null;const s=lrn?lrn.s:ai.s;labels=s==='Empty'?['Nothing']:s==='Animal'?[]:[s];count=ai.n||1;check=!!ai.u&&!lrn;
         if(ai.o)for(const o of Object.keys(ai.o))if(TAG_CHOICES.includes(o)&&!labels.includes(o))labels.push(o);
-        if(labels[0]==='Deer'&&dg){deerAI=dg;const L=[];if(dg.bucks)L.push('Buck');if(dg.does)L.push('Doe');if(L.length){labels=[...L,...labels.slice(1)]}if(dg.conf<.6)check=true}}
+        // AI "doe" mostly means "didn't see antlers" (especially at night), so only a buck call changes the tag.
+        if(labels[0]==='Deer'&&dg){deerAI=dg;if(dg.bucks){labels=['Buck',...labels.slice(1)];if(dg.conf<.7)check=true}}}
       else labels=[]}
     const [species,sex]=primaryOf(labels);const unsure=human&&human.unsure&&!labels.length;
     c.records.push({id:'tac-'+p.id,kind:'camera',cameraId:k.id,standId:k.standId||null,t,species:unsure?'Unsure':species,sex,labels,count,points:human?.points??(deerAI&&deerAI.bucks?deerAI.points:null),
@@ -1314,7 +1315,10 @@ function tacContext(c){
       if(!near.length)continue;const w={};let tot=0;for(const x of near){const k=x.species;const wt=x.tagged?3:1;w[k]=(w[k]||0)+wt;tot+=wt}
       const [top,v]=Object.entries(w).sort((a,b)=>b[1]-a[1])[0];if(v/tot<.75||(tot<2))continue;
       r.burst={s:top,n:near.filter(x=>x.species===top).length,human:near.some(x=>x.tagged&&x.species===top)};
-      r.labels=[top];r.species=top;r.sex=null;r.check=false;r.learned=null}}
+      r.labels=[top];r.species=top;r.sex=null;r.check=false;r.learned=null}
+    // a buck anywhere in a visit: flag the other deer photos of that visit (antlers are often hidden when the head is down)
+    let v=[];const flush=()=>{if(v.some(x=>(x.labels||[]).includes('Buck')))for(const x of v)if(x.species==='Deer'&&!(x.labels||[]).includes('Buck'))x.visitBuck=true;v=[]};
+    for(const r of list){if(v.length&&r.t-v[v.length-1].t>15*MIN)flush();v.push(r)}flush()}
 }
 async function loadShared(){
   try{const r=await fetch('/api/tags',{cache:'no-store',credentials:'same-origin'});
@@ -1345,14 +1349,14 @@ async function saveTag(id,t,quiet){
 }
 function tacLabel(r){
   if(r.species==='Unsure')return 'Not sure';if(r.species==='Nothing')return 'Empty';if(!r.labels||!r.labels.length)return r.ai&&r.ai.s==='Animal'?'Animal?':'Untagged';
-  return r.labels.map((l,i)=>l+(l==='Buck'&&r.points?` ${r.points}pt`:'')+(i===0&&r.count>1&&r.labels.length===1?' ×'+r.count:'')).join(' + ')+(r.buckName?` “${r.buckName}”`:'');
+  return r.labels.map((l,i)=>l+(l==='Buck'&&r.points?` ${r.points}pt`:'')+(i===0&&r.count>1&&r.labels.length===1?' ×'+r.count:'')).join(' + ')+(r.buckName?` “${r.buckName}”`:'')+(r.visitBuck?' · buck this visit':'');
 }
 function tacPhotoDialog(c,r){
   const cam=c.cameras.find(k=>k.id===r.cameraId);const st=standById(c,r.standId);
   const T={labels:[...(r.tagged?r.labels:r.labels||[])],points:r.points??null,buck_name:r.buckName||'',unsure:r.species==='Unsure'};UI.tagDraft={id:r.revealPhoto,...T};
   const names=[...new Set([...SHARED.bucks.map(b=>b.name),...(c.wanted||[]).filter(w=>w.status!=='Harvested').map(w=>w.name)])].sort();
   const a=r.aiRaw,d=r.deerAI;
-  const aiLine=a?(a.s==='Empty'?'Nothing in the picture':a.s==='Animal'?'An animal — not sure what':a.s+(a.n>1?' ×'+a.n:''))+(d&&(d.bucks||d.does)?` · ${d.bucks?d.bucks+' buck'+(d.bucks>1?'s':''):''}${d.bucks&&d.does?', ':''}${d.does?d.does+' doe'+(d.does>1?'s':''):''}${d.points?` (~${d.points} pt)`:''}`:''):'';
+  const aiLine=a?(a.s==='Empty'?'Nothing in the picture':a.s==='Animal'?'An animal — not sure what':a.s+(a.n>1?' ×'+a.n:''))+(d?(d.bucks?` · ${d.bucks} buck${d.bucks>1?'s':''}${d.points?` (~${d.points} pt)`:''}`:' · no antlers seen'):'')+(r.visitBuck?' · a buck was photographed in this same visit':''):'';
   openDialog(`${cam?cam.name:'Camera'} · ${fDT(r.t,c.tz)}`,`
    ${r.thumb?`<img class="tacbig" src="${esc(r.thumb)}" alt="Trail camera photo">`:'<div class="empty">Photo is older than the kept window — details only.</div>'}
    <p class="sm mut" style="margin-top:8px">${st?esc(st.name)+' · ':''}${r.wx&&r.wx.windDir?`wind ${esc(r.wx.windDir)} ${esc(Math.round(r.wx.wind||0))} mph · ${esc(r.wx.temp??'')}° · `:''}${r.wx&&r.wx.moon?esc(r.wx.moon):''}</p>
