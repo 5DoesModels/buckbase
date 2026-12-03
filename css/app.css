@@ -767,3 +767,17 @@ main.pagein{animation:pagein .3s ease-out both}
 .sbars{width:100%;height:auto;margin-top:6px;display:block}
 .notice{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:14px;background:var(--surf2);border:1.5px solid var(--line2)}
 .notice>svg,.notice>.ic{flex:none;margin-top:2px}
+/* type-to-search stand picker */
+.ta{position:relative}
+.ta-in{width:100%}
+.ta.set .ta-in{border-color:var(--ok);background:color-mix(in srgb,var(--okbg) 50%,var(--surf))}
+.ta-list{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:30;background:var(--surf);border:1.5px solid var(--line2);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);max-height:260px;overflow:auto;padding:4px}
+.ta-opt{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:46px;padding:8px 12px;border:0;border-radius:8px;background:none;font:inherit;font-size:17px;color:inherit;text-align:left;cursor:pointer}
+.ta-opt small{color:var(--ink2);font-size:13px}
+.ta-opt.hi,.ta-opt:hover{background:var(--surf2)}
+.ta-opt.none{color:var(--ink2);font-size:15px;border-top:1px solid var(--line2);border-radius:0 0 8px 8px}
+.cmlist{display:grid;gap:12px;margin-top:12px}
+.cmrow{padding:10px 12px;border-radius:12px;background:var(--surf2)}
+.cmname{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+.pill{font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--okbg);color:var(--ok)}
+.pill.mut{background:var(--surf);color:var(--ink2)}

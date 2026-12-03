@@ -226,7 +226,7 @@ function vStats(){
   return shell('stats',`${head('Stand stats','Which stands get which deer, when, and in what weather — from your camera photos.')}
    <div class="seg" role="group" aria-label="What to count">${STAT_KINDS.map(([k,l])=>`<button data-act="statK" data-k="${k}" aria-pressed="${kind===k}">${l}</button>`).join('')}</div>
    <div class="seg" role="group" aria-label="Time range" style="margin-top:8px">${[[7,'7 days'],[30,'30 days'],[0,'All']].map(([d,l])=>`<button data-act="statD" data-d="${d}" aria-pressed="${days===d}">${l}</button>`).join('')}</div>
-   ${unassigned.length?`<div class="notice" style="margin-top:12px">${SI.unk} <div><b>${unassigned.length} camera${unassigned.length>1?'s aren’t':' isn’t'} tied to a stand yet</b>, so ${unassigned.length>1?'they show':'it shows'} by camera name. <a href="#cameras">Assign them on Cameras</a> → Edit.</div></div>`:''}
+   ${unassigned.length?`<div class="notice" style="margin-top:12px">${SI.unk} <div><b>${unassigned.length} camera${unassigned.length>1?'s aren’t':' isn’t'} tied to a stand yet</b>, so ${unassigned.length>1?'they show':'it shows'} by camera name. <button class="linkbtn" data-act="camMatch">Match cameras to stands</button>.</div></div>`:''}
    ${kind==='Buck'||kind==='Doe'?`<p class="sm mut" style="margin-top:10px">Bucks and does come from your tags and the AI's buck/doe guesses. Night photos are less certain.</p>`:''}
    <section class="sec"><div class="sech"><h2>${esc(kl)} by stand · ${days?'last '+days+' days':'all photos'}</h2></div>
    ${G.length?`<div class="list">${G.map((g,i)=>`<div class="srow ${open===g.key?'open':''}"><button class="li sbtn" data-act="statOpen" data-k="${esc(g.key)}" aria-expanded="${open===g.key}">
@@ -414,7 +414,8 @@ function vCameras(){
   <details class="more card" style="margin-top:12px"><summary>Import photos by hand instead</summary><p class="mut">Save photos from the REVEAL app to your phone, then import and tag them.</p>
    <button class="btn cu" data-act="tacImport" style="margin-top:10px">${I.photo}Import Tactacam photos</button></details>
   ${TACSYNC&&STORE.tacCamp===c.id?'':statusBox('unk','Camera battery and signal','Sample values until the Tactacam sync is running.')}
-  <div class="row sp" style="margin-top:16px"><h2>Your cameras · ${c.cameras.length}</h2><button class="btn" data-act="editCam" data-id="">${I.plus}Add camera</button></div>
+  <div class="row sp" style="margin-top:16px"><h2>Your cameras · ${c.cameras.length}</h2><div class="row"><button class="btn cu" data-act="camMatch">${I.stand}Match to stands</button><button class="btn" data-act="editCam" data-id="">${I.plus}Add</button></div></div>
+  ${c.cameras.some(k=>!k.standId)?`<p class="sm mut" style="margin-top:6px">${c.cameras.filter(k=>!k.standId).length} not tied to a stand yet — <b>Match to stands</b> does them all on one screen.</p>`:''}
   <div class="list" style="margin-top:10px">${c.cameras.map(k=>{const n=c.records.filter(r=>r.cameraId===k.id&&r.species==='Deer'&&r.t>now()-14*DAY).length;const st=standById(c,k.standId);
    return `<div class="li"><div class="grow"><b>${esc(k.name)}</b> ${k.status==='Not connected'?'':stat(k.status==='Reporting'?'ok':k.status==='Offline'?'bad':'warn',k.status)}<div class="sm mut">${esc(k.model||'Tactacam Reveal')}${st?' · '+esc(st.name):''}${k.battery!=null&&k.battery!==''?` · battery ${k.battery}%`:''}${k.signalLabel?` · ${esc(k.signalLabel)} signal`:k.signal!=null?` · signal ${k.signal}/4`:''}${k.sdUsed!=null?` · SD ${k.sdUsed}%`:''}${k.synced&&k.lastSync?' · checked in '+esc(fAgo(k.lastSync)):''}${(k.warnings||[]).length?`<br><b style="color:var(--warn)">${esc(k.warnings.join('; '))}</b>`:''}${k.lastPhoto?' · last photo '+esc(fAgo(k.lastPhoto)):''} · ${n} deer (14 d)</div></div>
     ${k.lat!=null?`<a class="btn ghost" href="${gmapsAt(k.lat,k.lng)}" target="_blank" rel="noopener" aria-label="Open ${esc(k.name)} in Google Maps">${I.pin}</a>`:''}<button class="btn ghost" data-act="editCam" data-id="${esc(k.id)}">Edit</button></div>`}).join('')||'<div class="empty">No cameras yet.</div>'}</div>
@@ -1171,11 +1172,33 @@ function tacTag(c){
      toast(`Saved ${ready.length} detection${ready.length===1?'':'s'}`);
    }});
 }
+/* Type-to-search stand picker: a text box that suggests stands as you type. */
+const camClean=n=>String(n||'').replace(/^\s*z\s+/i,'').replace(/\b(cam|camera)\b/gi,'').trim();
+function standSuggest(c,q,n=6){q=String(q||'').trim().toLowerCase();if(!q)return c.stands.slice().sort((a,b)=>a.name.localeCompare(b.name)).slice(0,n);
+  return c.stands.map(s=>{const nm=s.name.toLowerCase();const sc=nm.startsWith(q)?3:nm.split(/\s+/).some(w=>w.startsWith(q))?2.5:nm.includes(q)?2:nameScore(q,s.name);return [s,sc]}).filter(x=>x[1]>=.5).sort((a,b)=>b[1]-a[1]||a[0].name.localeCompare(b[0].name)).slice(0,n).map(x=>x[0])}
+function bestStandFor(c,camName){const q=camClean(camName);if(!q)return null;let best=null,bs=0;for(const s of c.stands){const sc=nameScore(q,s.name);if(sc>bs){bs=sc;best=s}}return bs>=.75?best:null}
+function standPick(c,name,standId,label,ph){const st=standById(c,standId);return `<div class="ta ${st?"set":""}" data-ta>${label?`<label for="ta_${esc(name)}">${label}</label>`:''}
+  <input id="ta_${esc(name)}" class="ta-in" type="text" value="${esc(st?st.name:'')}" placeholder="${esc(ph||'Start typing a stand…')}" autocomplete="off" autocapitalize="words" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false">
+  <input type="hidden" name="${esc(name)}" value="${esc(standId||'')}"><div class="ta-list" role="listbox" hidden></div></div>`}
+function taRender(box,q){const c=camp();const list=box.querySelector('.ta-list');const m=standSuggest(c,q);
+  list.innerHTML=m.map((s,i)=>`<button type="button" role="option" class="ta-opt ${i===0?'hi':''}" data-ta-id="${esc(s.id)}">${esc(s.name)}<small>${esc(s.type||'')}</small></button>`).join('')+`<button type="button" class="ta-opt none" data-ta-id="">No stand</button>`;
+  list.hidden=false;box.querySelector('.ta-in').setAttribute('aria-expanded','true')}
+function taPick(box,id){const c=camp();const st=standById(c,id);box.querySelector('input[type=hidden]').value=id||'';box.querySelector('.ta-in').value=st?st.name:'';box.querySelector('.ta-list').hidden=true;box.querySelector('.ta-in').setAttribute('aria-expanded','false');box.classList.toggle('set',!!st);box.dispatchEvent(new Event('ta-change',{bubbles:true}))}
+/* Match every camera to its stand in one screen, with name-based suggestions. */
+function camMatchDialog(c){
+  const cams=c.cameras.slice().sort((a,b)=>(!!a.standId-!!b.standId)||a.name.localeCompare(b.name));
+  openDialog('Match cameras to stands',`<p class="mut" style="margin-top:10px">Type a stand for each camera. We filled in the ones whose names match — check them, then save.</p>
+   <div class="cmlist">${cams.map(k=>{const cur=k.standId?standById(c,k.standId):null;const sug=!cur&&bestStandFor(c,k.name);const id=(cur||sug||{}).id||'';
+     return `<div class="cmrow"><div class="cmname"><b>${esc(k.name)}</b>${sug?'<span class="pill">Suggested</span>':cur?'':'<span class="pill mut">Not set</span>'}</div>${standPick(c,'cm_'+k.id,id,'','Type a stand…')}</div>`}).join('')}</div>`,
+   {submit:'Save all',onSubmit:v=>{let n=0;for(const k of c.cameras){const id=v['cm_'+k.id];if(id===undefined)continue;const nid=id||null;if(k.standId!==nid){k.standId=nid;n++}}
+     c.stands.forEach(s=>{const k=c.cameras.find(x=>x.standId===s.id);s.cameraId=k?k.id:(s.cameraId&&c.cameras.find(x=>x.id===s.cameraId&&x.standId===s.id)?s.cameraId:null)});
+     applyTacSync();toast(n?`${n} camera${n>1?'s':''} matched`:'No changes')}});
+}
 function cameraDialog(c,k){
   const isNew=!k;k=k||{name:'',model:'Tactacam Reveal',standId:'',coords:''};
   openDialog(isNew?'Add a camera':'Edit camera',`${fld('name','Camera name',k.name,'text','required placeholder="e.g. Creek Bottom cam"')}
    ${sel('model','Model',['Tactacam Reveal','Tactacam Reveal X','Tactacam Reveal X-Pro','Tactacam Reveal Ultra','Tactacam Reveal SK','Other'],k.model||'Tactacam Reveal')}
-   ${sel('standId','Watching which stand',[['','None'],...c.stands.map(s=>[s.id,s.name])],k.standId||'')}
+   ${standPick(c,'standId',k.standId||(isNew?'':(bestStandFor(c,k.name)||{}).id||''),'Watching which stand')}
    ${fld('ll','Location (paste coordinates or a Google Maps link)',k.lat!=null?`${k.lat}, ${k.lng}`:'')}`,
    {submit:'Save camera',extra:!isNew?`<button type="button" class="btn danger" data-act="delCam" data-id="${esc(k.id)}" style="margin-top:18px;width:100%">Remove camera</button>`:'',onSubmit:v=>{
      if(!v.name.trim())throw Error('Name the camera.');let ll=null;if(v.ll.trim()){ll=parseLatLng(v.ll)||coordsOf(v.ll);if(!ll)throw Error('Couldn\'t find coordinates in that.')}
@@ -1458,7 +1481,7 @@ const GROUPS=[
   {k:'home',label:'Home',ic:I.home,routes:['home'],subs:[]},
   {k:'property',label:'Property',ic:I.map,routes:['map','feeders'],subs:[['map','Map'],['feeders','Feeders']]},
   {k:'stands',label:'Stands',ic:I.pick,routes:['pick','stands','stand','stats','draw','plans'],subs:[['pick','Pick my stand'],['stands','All stands'],['stats','Stand stats'],['draw','Stand draw']]},
-  {k:'wildlife',label:'Wildlife',ic:I.wild,routes:['wildlife','cameras','journal'],subs:[['wildlife','Deer activity'],['cameras','Cameras'],['journal','Sightings log']]},
+  {k:'wildlife',label:'Cameras',ic:I.cam,routes:['cameras','wildlife','journal'],subs:[['cameras','Photos'],['wildlife','Deer activity'],['journal','Sightings log']]},
   
   {k:'camp',label:'Camp',ic:I.users,routes:['calendar','projects','kills','wanted','fame','history','families'],subs:[['calendar','Calendar'],['kills','Kills'],['wanted','Wanted'],['fame','Hall of Fame'],['history','History'],['families','Members']]},
   {k:'settings',label:'Settings',ic:I.gear,routes:['settings','manage','sources','more','about','help','contact','privacy'],subs:[['settings','Settings'],['help','Help'],['about','About'],['privacy','Privacy'],['contact','Contact']]},
@@ -2061,6 +2084,7 @@ const A={
   editStandGo:(el,e)=>{e.preventDefault();location.hash='stand-'+el.dataset.id;setTimeout(()=>standDialog(camp(),standById(camp(),el.dataset.id)),250)},
   tacImport:()=>{if(!camp().cameras.length)return cameraDialog(camp());tacDialog(camp())},
   tacAll:el=>{TAC.items.forEach(it=>it.species=el.dataset.t);dlg.close();tacTag(camp())},
+  camMatch:()=>camMatchDialog(camp()),
   editCam:el=>{const c=camp();cameraDialog(c,el.dataset.id?c.cameras.find(k=>k.id===el.dataset.id):null)},
   delCam:el=>{const c=camp(),k=c.cameras.find(x=>x.id===el.dataset.id);dlg.close();confirmDialog(`Remove ${k.name}?`,'Its photos and detections stay in the records.','Remove',()=>{c.cameras=c.cameras.filter(x=>x!==k);c.stands.forEach(s=>{if(s.cameraId===k.id)s.cameraId=null})})},
   tacUseCamp:()=>{STORE.tacCamp=camp().id;applyTacSync();save();render();toast('Tactacam photos now show in this camp')},
@@ -2195,7 +2219,16 @@ document.addEventListener('change',e=>{const el=e.target;
   else if(el.dataset.act==='wantedPhotos'){const c=camp(),w=c.wanted.find(x=>x.id===el.dataset.id);const files=[...el.files];const ids=files.map(()=>newId('ph'));w.photos=[...(w.photos||[]),...ids];w.edited=true;save();toast('Saving photos…');storePhotos(files,ids)}
   else if(el.dataset.act==='killPhotos'){const c=camp(),r=c.records.find(x=>x.id===el.dataset.id);const files=[...el.files];const ids=files.map(()=>newId('ph'));r.harvest.photos=[...(r.harvest.photos||[]),...ids];save();toast('Saving photos…');storePhotos(files,ids).then(()=>killDetail(c,r))}
   else if(el.dataset.act==='wxIn'){UI.wx[el.dataset.k]=el.value;render();const n=document.getElementById(el.id);n&&n.focus()}});
+document.addEventListener('focusin',e=>{const el=e.target;if(el.classList&&el.classList.contains('ta-in')){taRender(el.closest('[data-ta]'),el.value===''?'':'');setTimeout(()=>el.select&&el.select(),0)}});
+document.addEventListener('focusout',e=>{const el=e.target;if(!el.classList||!el.classList.contains('ta-in'))return;const box=el.closest('[data-ta]');setTimeout(()=>{if(box.contains(document.activeElement))return;box.querySelector('.ta-list').hidden=true;
+  const c=camp();const hid=box.querySelector('input[type=hidden]');const st=standById(c,hid.value);if(el.value.trim()===''){hid.value='';box.classList.remove('set')}else if(!st||st.name!==el.value){const m=standSuggest(c,el.value,1)[0];if(m)taPick(box,m.id);else{el.value=st?st.name:'';}}},150)});
+document.addEventListener('mousedown',e=>{if(e.target.closest('.ta-opt'))e.preventDefault()});
+document.addEventListener('click',e=>{const o=e.target.closest('.ta-opt');if(o){taPick(o.closest('[data-ta]'),o.dataset.taId)}},true);
+document.addEventListener('keydown',e=>{const el=e.target;if(!el.classList||!el.classList.contains('ta-in'))return;const box=el.closest('[data-ta]');const opts=[...box.querySelectorAll('.ta-opt')];let i=opts.findIndex(o=>o.classList.contains('hi'));
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(box.querySelector('.ta-list').hidden)taRender(box,el.value);i=Math.max(0,Math.min(opts.length-1,i+(e.key==='ArrowDown'?1:-1)));opts.forEach((o,j)=>o.classList.toggle('hi',j===i))}
+  else if(e.key==='Enter'){e.preventDefault();const o=opts[i<0?0:i];if(o)taPick(box,o.dataset.taId)}else if(e.key==='Escape'){box.querySelector('.ta-list').hidden=true}});
 document.addEventListener('input',e=>{const el=e.target;const q=(el.value||'').toLowerCase().trim();
+  if(el.classList&&el.classList.contains('ta-in')){taRender(el.closest('[data-ta]'),el.value);return}
   if(el.dataset.act==='sq'){UI.q=el.value;document.querySelectorAll('#standlist .scard').forEach(a=>{a.hidden=!a.dataset.name.includes(q)})}
   if(el.dataset.act==='hq'){document.querySelectorAll('#hqlist a').forEach(a=>{a.hidden=q?!a.dataset.name.includes(q):(a.dataset.more&&!UI.homeAll)});const m=$('#hqmore');if(m)m.hidden=!!q}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='hq'){const a=[...document.querySelectorAll('#hqlist a')].find(x=>!x.hidden);if(a)location.hash=a.getAttribute('href').slice(1)}});
