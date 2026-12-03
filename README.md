@@ -1,26 +1,38 @@
 # BuckBase
 
-Hunting intelligence and camp management for a private hunting camp: stand picks from the wind, saved hunts, wildlife history, creek crossing reports, stand draws, a season calendar, kills, a Wanted board, Hall of Fame with family standings, projects and camp history.
+Hunting intelligence and camp management for a private hunting camp: stand picks from the wind, wildlife history, stand draws, a season calendar, kills, a Wanted board, Hall of Fame with family standings, projects and camp history.
 
-**Status: v0.10 front end.** Everything runs in the browser and saves to that browser (localStorage + IndexedDB for photos). There is no shared database, sign-in, live weather or push notifications yet. See *Roadmap*.
+**Status: v0.13.** The app runs in the browser and saves to that browser (localStorage + IndexedDB for photos). The wind forecast is live (National Weather Service, Open-Meteo backup). A small Cloudflare Worker reads photos of stand charts with Workers AI. There is no shared database or sign-in yet — see *Roadmap*.
 
 ## Files
 
 ```
 index.html             app shell
 css/app.css            design system + all styles
-js/engine.js           pure logic: sun/legal light, stand scoring, briefings, feeder math, patterns
-js/ui.js               icons, instruments (wind strip, wind rose, feeder drawing, map), photo store
-js/geo.js              Google Maps import (KML/KMZ/GPX/GeoJSON/CSV/pasted pins), property map, photo EXIF
+js/engine.js           pure logic: sun/legal light, S–F wind grades, stand scoring, briefings, feeder math
+js/ui.js               icons, instruments (wind strip, wind rose, feeder drawing), photo store
+js/geo.js              Google Earth import (KML/KMZ/GPX/GeoJSON/CSV/pasted pins), projection, photo EXIF
 js/data.js             local store + the sample camp (The Bluffs) + LDWF Deer Area 6 season dates
 js/app.js              screens, dialogs, actions, router (#hash routes)
+worker.js              Cloudflare Worker: serves the site + POST /api/read-stands (stand-chart photo reader)
+wrangler.jsonc         Cloudflare config (static assets + Workers AI binding)
 manifest.webmanifest   install-to-home-screen
 sw.js                  offline app shell (bump VERSION each deploy)
-_headers               Cloudflare Pages security headers
+_headers               security headers (CSP allows the weather and map services)
 icons/                 app icons
 ```
 
-No build step and no dependencies to install. The only external files are Google Fonts (Public Sans), a QR-code library and JSZip (for KMZ files) from cdnjs, and — on the property map's Satellite view — Esri World Imagery tiles. Check Esri's terms before commercial use.
+No build step. External services: Google Fonts, cdnjs (QR codes, JSZip, pdf.js, MapLibre), Esri map tiles, USGS streams, api.weather.gov and api.open-meteo.com.
+
+## Wind grades
+
+Each stand has a letter for each of the 8 winds (S best → F don't hunt it) and one overall grade. Stored as 0–5 (F=0 … S=5). Charts with numbers convert as **5 = S, 4✓ = A, 4 = B, 3 = C, 2 = D, 1 = F**.
+
+## Stand-chart photo reader
+
+Stands → All stands → **Grade stands from a chart** → upload a photo or PDF. The browser shrinks the image (PDFs are rendered page by page with pdf.js; PDFs that already contain text are parsed without AI) and posts it to `/api/read-stands`. The Worker asks Workers AI (`@cf/meta/llama-4-scout-17b-16e-instruct`, falling back to `@cf/meta/llama-3.2-11b-vision-instruct`) to transcribe the table as JSON. Nothing is stored. The app then shows **Check our work**, where every grade, column direction and stand match can be fixed, and asks which-is-which when a chart name fits several map stands.
+
+Workers AI is billed per use on your Cloudflare account (a chart is a fraction of a cent; there is a free daily allowance). The route only accepts same-site requests and images under ~2.6 MB. Put Cloudflare Access in front of the site before sharing it widely.
 
 ## Run it locally
 
@@ -42,15 +54,11 @@ git push -u origin main
 
 Keep the repo **private** while it holds real camp information.
 
-## Deploy on Cloudflare Pages
+## Deploy on Cloudflare (Workers + static assets)
 
-1. Cloudflare dashboard → **Workers & Pages** → **Create** → **Pages** → **Connect to Git** → pick the repo.
-2. Framework preset: **None**. Build command: *(leave empty)*. Build output directory: `/`.
-3. Deploy. You get `https://<project>.pages.dev`; add your own domain later under **Custom domains**.
-4. In BuckBase: **Camp management → Members → Invite by text**, and set the web address to that URL so invite links point at the live site.
-5. On phones, open the site and use **Share → Add to Home Screen** (iPhone) or **Install app** (Android).
+The repo is connected to the Cloudflare Worker **buckbase** with Workers Builds: every push to `main` runs `npx wrangler deploy`. The site is at `https://buckbase.<your-subdomain>.workers.dev` (Workers & Pages → buckbase → Settings → Domains & Routes). On phones, open it and use **Share → Add to Home Screen** (iPhone) or **Install app** (Android).
 
-Every push to `main` redeploys. Bump `VERSION` in `sw.js` each release so phones pick up the new files.
+Bump `VERSION` in `sw.js` each release so phones pick up the new files.
 
 ## Roadmap: the shared backend on Cloudflare
 

@@ -27,14 +27,15 @@ function buildDemoCamp(now=Date.now()){
    ['Switchback','B','Lock-on','N NE',28],['Ironwood','C','Ladder','W NW',21],['Spring Head','A','Box blind','E NE',30]];
   const rowsY=[130,215,300,470,560];
   const stands=T.map(([name,tier,type,best,travel],i)=>{
-    const wind={};DIRS.forEach(d=>wind[d]=0);
-    for(const b of best.split(' ')){const k=DIRS.indexOf(b);wind[b]=3;
-      for(const o of[-1,1]){const n=DIRS[(k+o+8)%8];wind[n]=Math.max(wind[n],2)}
-      for(const o of[-2,2]){const n=DIRS[(k+o+8)%8];wind[n]=Math.max(wind[n],1)}}
+    const wind={};DIRS.forEach(d=>wind[d]=0);const bs=best.split(' ');
+    bs.forEach((b,j)=>{const k=DIRS.indexOf(b);wind[b]=Math.max(wind[b],j===0?(tier==='A'?5:4):(tier==='C'?3:4));
+      for(const o of[-1,1]){const n=DIRS[(k+o+8)%8];wind[n]=Math.max(wind[n],3)}
+      for(const o of[-2,2]){const n=DIRS[(k+o+8)%8];wind[n]=Math.max(wind[n],2)}
+      for(const o of[-3,3]){const n=DIRS[(k+o+8)%8];wind[n]=Math.max(wind[n],1)}});
     const row=Math.floor(i/6),col=i%6;
     const x=Math.round(110+col*160+(R()-.5)*60),y=Math.round(rowsY[row]+(R()-.5)*36);
-    return {id:'s'+(i+1),name,tier,type,wind,travel,x,y,crossing:y>creekY(x),
-      route:y>creekY(x)?'Main road → low-water crossing → south lane':'Main road → north lane',
+    return {id:'s'+(i+1),name,tier,type,wind,travel,x,y,crossing:false,
+      route:y>creekY(x)?'Main road → south lane':'Main road → north lane',
       coords:'',link:'',feederId:null,cameraId:null,plotId:null,notes:'',condition:i===21?'Needs repair':'Good',src:'demo'};
   });
   const sid=n=>stands.find(s=>s.name===n).id;
@@ -129,7 +130,7 @@ function buildDemoCamp(now=Date.now()){
   });
   records.sort((a,b)=>b.t-a.t);
 
-  const camp={id:'demo-bluffs',founded:2008,invites:[],appUrl:'',families,wanted:demoWanted(now,today,tz,sid),name:'The Bluffs',place:'St. Francisville, Louisiana',...DEMO_GEO,demo:true,me:ME,role:'Admin',builtYmd:today,
+  const camp={id:'demo-bluffs',ws5:1,founded:2008,invites:[],appUrl:'',families,wanted:demoWanted(now,today,tz,sid),name:'The Bluffs',place:'St. Francisville, Louisiana',...DEMO_GEO,demo:true,me:ME,role:'Admin',builtYmd:today,
     members,stands,feeders,cameras,plots,records,
     crossings:[{t:now-2*DAY-14*HOUR,status:'Reported passable',by:'M. Landry',notes:'Water just below the second marker post.',src:'demo'}],
     reservations:[{standId:sid('Pipeline'),ymd:addDays(today,1),session:'AM',by:'R. Hebert',src:'demo'}],
@@ -137,7 +138,7 @@ function buildDemoCamp(now=Date.now()){
       {id:'e3',name:'Box blind windows (12)',status:'Good',due:now+60*DAY,notes:''},{id:'e4',name:'Tractor + bush hog',status:'Good',due:now+35*DAY,notes:''}].map(e=>({...e,src:'demo'})),
     plans:[],shortlist:[],species:['Buck','Doe','Hog','Turkey','Squirrel'],
     projects:demoProjects(now),events:[...laArea6Seasons(),...demoEvents()],draws:[],
-    rules:'Sign in on the board before leaving camp. No shooting toward the camp road. Report the crossing whenever you cross it.'};
+    rules:'Sign in on the board before leaving camp. No shooting toward the camp road.'};
   // sample saved plans
   const tomorrow=addDays(today,1),yesterday=addDays(today,-1);
   const ids=['Big Oak','Pipeline','Creek Bottom'].map(sid);
@@ -195,6 +196,8 @@ function loadStore(){
   let s=null;
   try{const raw=localStorage.getItem(STORE_KEY);if(raw){const p=JSON.parse(raw);if(p&&p.v===5)s=p}}catch(e){}
   if(!s)return freshStore();
+  // v0.13: per-wind ratings moved from 0–3 (Avoid/Poor/Good/Best) to letter grades F–S (0–5)
+  for(const c of s.camps)if(!c.ws5){c.stands.forEach(st=>{for(const d of DIRS)st.wind[d]=[0,1,3,4][st.wind[d]||0]??0});c.ws5=1}
   // Demo history is generated relative to "today". On a new day, regenerate it and carry over anything a person entered.
   const i=s.camps.findIndex(c=>c.demo);
   if(i>=0&&s.camps[i].builtYmd!==ymdOf(Date.now(),DEMO_GEO.tz)){
@@ -211,7 +214,7 @@ function loadStore(){
     nc.deleted=old.deleted||[];
     s.camps[i]=nc;
   }
-  for(const c of s.camps){c.stands.forEach(st=>{if(st.lat==null&&st.coords){const m=st.coords.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);if(m){st.lat=+m[1];st.lng=+m[2]}}});c.cameras.forEach(k=>{k.model=k.model||'Tactacam Reveal'});c.families=c.families||[];c.wanted=c.wanted||[];c.invites=c.invites||[];c.members.forEach((m,i)=>{m.id=m.id||'m'+(i+1)+Math.random().toString(36).slice(2,6);m.since=m.since||ymdOf(Date.now(),c.tz)});c.species=c.species||['Buck','Doe','Hog'];c.projects=c.projects||[];c.events=c.events||[];c.draws=c.draws||[];c.deleted=c.deleted||[]}
+  for(const c of s.camps){c.stands.forEach(st=>{st.crossing=false;if(st.lat==null&&st.coords){const m=st.coords.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);if(m){st.lat=+m[1];st.lng=+m[2]}}});c.cameras.forEach(k=>{k.model=k.model||'Tactacam Reveal'});c.families=c.families||[];c.wanted=c.wanted||[];c.invites=c.invites||[];c.members.forEach((m,i)=>{m.id=m.id||'m'+(i+1)+Math.random().toString(36).slice(2,6);m.since=m.since||ymdOf(Date.now(),c.tz)});c.species=c.species||['Buck','Doe','Hog'];c.projects=c.projects||[];c.events=c.events||[];c.draws=c.draws||[];c.deleted=c.deleted||[]}
   return s;
 }
 function freshStore(){return {v:5,signedIn:false,campId:null,prefs:{theme:'system'},camps:[buildDemoCamp()],ui:{}}}

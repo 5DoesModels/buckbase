@@ -1,13 +1,18 @@
 {
-	// BuckBase — static site served by Cloudflare Workers Static Assets.
+	// BuckBase — static site on Cloudflare Workers Static Assets, plus a small Worker for /api/*.
 	"name": "buckbase",
+	"main": "worker.js",
 	"compatibility_date": "2026-12-02",
 	// Publish at https://buckbase.<your-subdomain>.workers.dev
 	"workers_dev": true,
 	"preview_urls": false,
 	"assets": {
 		"directory": "./",
+		"binding": "ASSETS",
 		"not_found_handling": "404-page",
-		"html_handling": "auto-trailing-slash"
-	}
+		"html_handling": "auto-trailing-slash",
+		"run_worker_first": ["/api/*"]
+	},
+	// Workers AI — reads photos of stand wind charts (/api/read-stands)
+	"ai": { "binding": "AI" }
 }

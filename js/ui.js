@@ -61,23 +61,24 @@ function windStrip(hrs,camp,stand){
   if(!hrs.length)return '';
   return `<div class="wstrip" role="list" aria-label="Hourly wind">${hrs.map(h=>{
     const r=stand?stand.wind[cardinal(h.dir)]??0:null;
-    return `<div class="wcell ${r!=null?'r'+r:''}" role="listitem" aria-label="${esc(fTime(h.t,camp.tz))}: ${cardinal(h.dir)} ${h.spd} mph${r!=null?', rating '+r+' of 3':''}"><span class="t">${esc(fTime(h.t,camp.tz).replace(':00',''))}</span>${windArrow(h.dir)}<b>${cardinal(h.dir)}</b><span>${h.spd}</span></div>`}).join('')}</div>`;
+    return `<div class="wcell ${r!=null?'wg'+r:''}" role="listitem" aria-label="${esc(fTime(h.t,camp.tz))}: ${cardinal(h.dir)} ${h.spd} mph${r!=null?', grade '+gradeOf(r):''}"><span class="t">${esc(fTime(h.t,camp.tz).replace(':00',''))}</span>${windArrow(h.dir)}<b>${cardinal(h.dir)}</b><span>${h.spd}${r!=null?` · <i class="gl">${gradeOf(r)}</i>`:''}</span></div>`}).join('')}</div>`;
 }
 
-/* wind rose: one wedge per direction; stipple density = how well that wind suits the stand */
+/* wind rose: one wedge per direction; length + stipple = that wind's grade (F short … S long). Letter on each wedge. */
 function rose(stand,curDeg){
   const cx=150,cy=150,R0=34,R1=112;const pt=(a,r)=>[cx+r*Math.sin(a*Math.PI/180),cy-r*Math.cos(a*Math.PI/180)];
   const wedge=(a,r)=>{const[a1,a2]=[a-20,a+20];const p=[pt(a1,R0),pt(a1,r),pt(a2,r),pt(a2,R0)];
     return `M${p[0]} L${p[1]} A${r} ${r} 0 0 1 ${p[2]} L${p[3]} A${R0} ${R0} 0 0 0 ${p[0]}Z`};
-  const lbl=['Avoid','Poor','Good','Best'];
+  const len=v=>R0+(R1-R0)*(.3+.14*v);
   let dots='';
-  DIRS.forEach((d,i)=>{const v=stand.wind[d]||0;const n=[0,14,40,90][v];const rr=rng(i*97+v);
-    for(let k=0;k<n;k++){const a=i*45+(rr()-.5)*36,r=R0+6+rr()*(R0+(R1-R0)*(.4+.2*v)-R0-6);const[x,y]=pt(a,r);dots+=`<circle class="dot" style="animation-delay:${(r/R1*.6).toFixed(2)}s" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${v===3?1.6:1.3}"/>`}});
-  return `<svg class="rose" viewBox="0 0 300 300" role="img" aria-label="Wind ratings: ${DIRS.map(d=>d+' '+lbl[stand.wind[d]||0]).join(', ')}">
+  DIRS.forEach((d,i)=>{const v=stand.wind[d]||0;const n=[0,6,16,32,56,84][v];const rr=rng(i*97+v);
+    for(let k=0;k<n;k++){const a=i*45+(rr()-.5)*36,r=R0+6+rr()*(len(v)-R0-6);const[x,y]=pt(a,r);dots+=`<circle class="dot" style="animation-delay:${(r/R1*.6).toFixed(2)}s" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${v>=4?1.6:1.3}"/>`}});
+  const fill=v=>v>=4?'var(--okbg)':v===0?'var(--badbg)':v===1?'var(--warnbg)':'transparent';
+  return `<svg class="rose" viewBox="-12 -12 324 324" role="img" aria-label="Wind grades: ${DIRS.map(d=>d+' '+gradeOf(stand.wind[d])).join(', ')}">
   <g fill="none" stroke="var(--line2)" stroke-width="1">${[R0,70,R1].map(r=>`<circle cx="${cx}" cy="${cy}" r="${r}" ${r===70?'stroke-dasharray="2 4"':''}/>`).join('')}</g>
-  ${DIRS.map((d,i)=>{const v=stand.wind[d]||0;return `<path class="wedge" data-act="roseDir" data-d="${d}" data-v="${v}" tabindex="0" role="button" aria-label="${d} wind: ${lbl[v]}" d="${wedge(i*45,R0+(R1-R0)*(.4+.2*v))}" fill="${v===3?'var(--okbg)':v===0?'var(--badbg)':'transparent'}" stroke="${v===0?'var(--bad)':'var(--ink)'}" stroke-width="${v===3?2:1}" ${v===0?'stroke-dasharray="3 3"':''}/>`}).join('')}
+  ${DIRS.map((d,i)=>{const v=stand.wind[d]||0;return `<path class="wedge" data-act="roseDir" data-d="${d}" data-v="${v}" tabindex="0" role="button" aria-label="${d} wind: grade ${gradeOf(v)}" d="${wedge(i*45,len(v))}" fill="${fill(v)}" stroke="${v===0?'var(--bad)':'var(--ink)'}" stroke-width="${v>=4?2:1}" ${v===0?'stroke-dasharray="3 3"':''}/>`}).join('')}
   <g fill="var(--ink)">${dots}</g>
-  ${DIRS.map((d,i)=>{const[x,y]=pt(i*45,R1+22);const v=stand.wind[d]||0;return `<text x="${x}" y="${y+5}" text-anchor="middle" font-size="${i%2?13:16}" font-weight="${v>=2?800:500}" fill="${v===0?'var(--bad)':'var(--ink)'}">${d}</text>`}).join('')}
+  ${DIRS.map((d,i)=>{const[x,y]=pt(i*45,R1+24);const v=stand.wind[d]||0;return `<text x="${x}" y="${y-2}" text-anchor="middle" font-size="${i%2?12:14}" font-weight="600" fill="var(--ink2)">${d}</text><text x="${x}" y="${y+14}" text-anchor="middle" font-size="15" font-weight="800" fill="${v===0?'var(--bad)':v>=4?'var(--ok)':'var(--ink)'}">${gradeOf(v)}</text>`}).join('')}
   ${curDeg!=null?`<g class="needle" style="--r:${curDeg}deg"><line x1="${cx}" y1="${cy-R1-6}" x2="${cx}" y2="${cy-12}" stroke="var(--cu)" stroke-width="3"/><path d="M${cx} ${cy-6} l-7 -14 h14z" fill="var(--cu)"/></g><circle cx="${cx}" cy="${cy}" r="4" fill="var(--cu)"/>`:`<circle cx="${cx}" cy="${cy}" r="3" fill="var(--ink)"/>`}
   </svg>`;
 }
@@ -145,8 +146,8 @@ function mapSvg(camp,opt={}){
 /* small wind rose for directory cards */
 function miniRose(stand,size=56){
   const c=28,pt=(a,r)=>[c+r*Math.sin(a*Math.PI/180),c-r*Math.cos(a*Math.PI/180)];
-  return `<svg viewBox="0 0 56 56" width="${size}" height="${size}" aria-hidden="true" class="mrose"><circle cx="28" cy="28" r="24" fill="none" stroke="var(--line2)"/>${DIRS.map((d,i)=>{const v=stand.wind[d]||0;if(!v)return '';const r=6+v*6;const[a1,a2]=[i*45-18,i*45+18];const p1=pt(a1,r),p2=pt(a2,r);
-    return `<path d="M28 28L${p1}A${r} ${r} 0 0 1 ${p2}Z" fill="${v===3?'var(--cu)':'var(--ink)'}" opacity="${v===3?1:v===2?.55:.2}"/>`}).join('')}<text x="28" y="9" text-anchor="middle" font-size="7" fill="var(--ink2)">N</text></svg>`;
+  return `<svg viewBox="0 0 56 56" width="${size}" height="${size}" aria-hidden="true" class="mrose"><circle cx="28" cy="28" r="24" fill="none" stroke="var(--line2)"/>${DIRS.map((d,i)=>{const v=stand.wind[d]||0;if(v<2)return '';const r=4+v*4;const[a1,a2]=[i*45-18,i*45+18];const p1=pt(a1,r),p2=pt(a2,r);
+    return `<path d="M28 28L${p1}A${r} ${r} 0 0 1 ${p2}Z" fill="${v>=4?'var(--cu)':'var(--ink)'}" opacity="${v===5?1:v===4?.8:v===3?.45:.18}"/>`}).join('')}<text x="28" y="9" text-anchor="middle" font-size="7" fill="var(--ink2)">N</text></svg>`;
 }
 /* poker chip — face shows the number, back shows the mark */
 const CHIPC=['#A8441D','#263444','#1D6A50','#5B4A8A','#7D5200','#3E6E91','#8B1E3F','#20252B'];

@@ -3,7 +3,7 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(self)
   X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://server.arcgisonline.com; connect-src 'self' https://server.arcgisonline.com https://hydro.nationalmap.gov; worker-src 'self' blob:; child-src blob:; manifest-src 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://server.arcgisonline.com; connect-src 'self' https://api.weather.gov https://api.open-meteo.com https://server.arcgisonline.com https://hydro.nationalmap.gov https://cdnjs.cloudflare.com; worker-src 'self' blob:; child-src blob:; manifest-src 'self'; frame-ancestors 'none'
 
 /sw.js
   Cache-Control: no-cache

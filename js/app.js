@@ -11,7 +11,7 @@ const standById=(c,id)=>c.stands.find(s=>s.id===id);
 const can=(c,what)=>c.role==='Admin'||what==='member';
 
 /* ---------- theme ---------- */
-function applyTheme(){const t=STORE.prefs.theme;if(t==='system')document.documentElement.removeAttribute('data-theme');else document.documentElement.dataset.theme=t}
+function applyTheme(){document.documentElement.toggleAttribute('data-calm',!!STORE.prefs.calm);const t=STORE.prefs.theme;if(t==='system')document.documentElement.removeAttribute('data-theme');else document.documentElement.dataset.theme=t}
 
 /* ---------- session helpers ---------- */
 function nextSession(c){
@@ -68,7 +68,7 @@ function vHome(){
   ${pending.filter(()=>false).map(p=>`<div class="card pulse" style="margin-bottom:16px;border:2px solid var(--cu)"><div class="row sp nw"><div><h2>How was your hunt?</h2><p class="mut">${esc(sesLabel(c,p.ymd,p.session))} · ${p.standIds.map(id=>esc(standById(c,id)?.name||'Removed stand')).join(', ')}</p></div></div>
    <div class="row" style="margin-top:12px"><button class="btn cu grow" data-act="checkin" data-id="${p.id}">Log it — 20 seconds</button><button class="btn" data-act="skipCheckin" data-id="${p.id}">Later</button></div></div>`).join('')}
   <section class="hero" aria-labelledby="hh">${R.wind?`<canvas class="wind" data-deg="${Math.round(R.wind.deg)}" data-mph="${R.wind.spd}" aria-hidden="true"></canvas>`:''}
-    <div class="row sp"><h2 id="hh" style="font-size:clamp(24px,5vw,32px)">${esc(sesLabel(c,ymd,ses))}</h2>${R.wind?wxChip(c):prov('off',c.demo?'No forecast':'Loading forecast…')}</div>
+    <div class="row sp"><h2 id="hh" style="font-size:clamp(24px,5vw,32px)">${esc(sesLabel(c,ymd,ses))}</h2>${wxChip(c)}</div>
     <div class="seg" role="group" aria-label="Session" style="margin-top:12px">${opts.map(([y,s])=>`<button data-act="homeSes" data-y="${y}" data-s="${s}" aria-pressed="${y===ymd&&s===ses}">${y===today?'Today':'Tomorrow'} ${s}</button>`).join('')}</div>
     <div class="herogrid"><div>
       ${R.wind?`<div class="row nw" style="gap:14px"><span class="sway" style="color:var(--onslate)">${windArrow(R.wind.deg,54)}</span><div><div class="num n1">${R.wind.dir} ${R.wind.spd}<span style="font-size:.45em;font-weight:700"> mph</span></div>
@@ -89,8 +89,6 @@ function vHome(){
   ${homeStands(c)}
   ${(c.wanted||[]).some(w=>w.status==='Wanted')?`<section class="sec"><div class="sech"><h2>Wanted</h2><a href="#wanted">Board</a></div><div class="wstripx">${c.wanted.filter(w=>w.status==='Wanted').map((w,i)=>wPoster(c,w,i)).join('')}</div></section>`:''}
   ${homeComing(c)}
-  <section class="sec"><div class="sech"><h2>Creek crossing</h2><a href="#creek">Report or view</a></div>
-    ${statusBox(cs.code,cs.label,cs.detail)}<p class="sm mut" style="margin-top:6px">A member's report, not a safety guarantee. ${c.stands.filter(s=>s.crossing).length} stands need this crossing.</p></section>
 
   ${alerts.length?`<section class="sec"><div class="sech"><h2>Alerts</h2></div><div class="list">${alerts.map(([k,t,h])=>`<${h?`a href="#${h}"`:'div'} class="li"><span style="color:var(--${k==='warn'?'warn':k==='bad'?'bad':'unk'})">${SI[k]}</span><span class="grow">${esc(t)}</span>${h?`<span class="chev">${I.chev}</span>`:''}</${h?'a':'div'}>`).join('')}</div></section>`:''}
 
@@ -106,7 +104,6 @@ function homeAlerts(c,R,upcoming){
   const a=[];
   if(R.wind&&R.wind.shift)a.push(['warn',`Wind shifts ${R.wind.shift.from} → ${R.wind.shift.to} during this hunt`,'pick']);
   if(R.wind&&R.wind.pop>=50)a.push(['warn',`Rain chance ${R.wind.pop}% during this hunt`,null]);
-  const cs=R.crossing;if(cs.code!=='ok'||cs.stale)a.push([cs.code==='bad'?'bad':'unk',`Creek crossing ${cs.code==='unk'?'status unknown':cs.stale?'not verified today':cs.label.toLowerCase()}`,'creek']);
   for(const p of upcoming){const b=briefing(c,p,wxFor(c));for(const ch of b.changes)a.push(['warn',`${sesLabel(c,p.ymd,p.session)} plan: ${ch}`,'plans'])}
   const off=c.cameras.filter(x=>x.status==='Offline');if(off.length)a.push(['unk',`${off.length} camera${off.length>1?'s':''} offline (${off.map(x=>x.name).join(', ')})`,'cameras']);
   return a.slice(0,5);
@@ -120,14 +117,13 @@ function activityRow(c,r){
 /* ============ STAND PICKER ============ */
 function vPick(){
   const c=camp();const ns=nextSession(c);UI.pickYmd=UI.pickYmd||ns.ymd;UI.pickSes=UI.pickSes||ns.ses;
-  if(!c.demo)UI.wx.mode=UI.wx.mode==='demo'?'manual':UI.wx.mode;
   const R=rankStands(c,UI.pickYmd,UI.pickSes,wxFor(c));
   const today=ymdOf(now(),c.tz);const days=Array.from({length:7},(_,i)=>addDays(today,i));
   const sl=c.shortlist;
   const card=(x,i,grp)=>{const s=x.stand,saved=sl.includes(s.id);
     return `<article class="res ${grp==='rec'&&i===0?'top1':''}"><div class="resh"><span class="rank num n2">${grp==='rec'?i+1:'–'}</span><div class="grow">
       <div class="row sp nw"><h3 style="font-size:20px">${esc(s.name)}</h3>${x.fit!=null&&!x.excluded?`<div class="fit"><b data-count="${x.fit}">${x.fit}</b><small class="mut">fit /100</small></div>`:''}</div>
-      <div class="sm mut">Tier ${esc(s.tier)} · ${esc(s.type)} · ${s.travel} min from camp${s.crossing?' · crosses creek':''}</div>
+      <div class="sm mut">Tier ${esc(s.tier)} · ${esc(s.type)} · ${s.travel} min from camp</div>
       ${x.excluded?statusBox('bad','Not available',x.excluded):''}
       ${x.fit!=null&&!x.excluded?`<div class="meter" aria-hidden="true"><i style="width:${x.fit}%"></i></div>`:''}
       ${why([...x.reasons.slice(0,3),...x.flags])}
@@ -137,27 +133,25 @@ function vPick(){
       <div class="row" style="margin-top:12px">
       ${!x.excluded?`<button class="btn" data-act="reserve" data-id="${esc(s.id)}">${x.resv&&x.resv.by===c.me?'Release reservation':I.lock+'Reserve'}</button>`:''}<a class="btn ghost" href="#stand-${esc(s.id)}">Stand profile</a></div>
     </div></div></article>`};
-  return shell('pick',`${head('Pick my stand','Ranked for one hunt using each stand\'s wind ratings, tier, recent activity, rest, access and availability.')}
+  return shell('pick',`${head('Pick my stand','Ranked for one hunt using each stand\'s wind grades, overall grade, recent activity, rest and availability.')}
   <section class="card">
     <label for="pday">Day</label><select id="pday" data-act="pickDay">${days.map(d=>`<option value="${d}" ${d===UI.pickYmd?'selected':''}>${d===today?'Today':d===days[1]?'Tomorrow':''} ${esc(fDay(atLocal(d,'12:00',c.tz),c.tz))}</option>`).join('')}</select>
     <label>Session</label><div class="seg" role="group" aria-label="Session">${['AM','PM'].map(s=>`<button data-act="pickSes" data-s="${s}" aria-pressed="${UI.pickSes===s}">${s==='AM'?'Morning':'Evening'}</button>`).join('')}</div>
-    <label>Wind source</label><div class="seg" role="group" aria-label="Wind source">
-      ${c.demo?`<button data-act="wxMode" data-m="demo" aria-pressed="${wxFor(c).mode==='demo'}">Sample forecast</button>`:`<button data-act="wxMode" data-m="live" aria-pressed="${wxFor(c).mode==='live'}" ${c.fc?'':'disabled'}>${c.fc?'Weather Service forecast':'Loading forecast…'}</button>`}
-      <button data-act="wxMode" data-m="manual" aria-pressed="${wxFor(c).mode==='manual'}">Enter it myself</button></div>
+    ${wxControl(c)}
     ${wxFor(c).mode==='manual'?`<div class="f3"><div><label for="mdir">From</label><select id="mdir" data-act="wxIn" data-k="dir">${DIRS.map(d=>`<option ${d===UI.wx.dir?'selected':''}>${d}</option>`).join('')}</select></div>
       <div><label for="mspd">Speed mph</label><input id="mspd" type="number" inputmode="numeric" min="0" max="60" value="${esc(UI.wx.spd)}" data-act="wxIn" data-k="spd"></div>
       <div><label for="mgust">Gusts mph</label><input id="mgust" type="number" inputmode="numeric" min="0" max="80" value="${esc(UI.wx.gust)}" data-act="wxIn" data-k="gust"></div></div>
       <div class="f2"><div><label for="msd">Shifts to (optional)</label><select id="msd" data-act="wxIn" data-k="shiftDir"><option value="">No shift</option>${DIRS.map(d=>`<option ${d===UI.wx.shiftDir?'selected':''}>${d}</option>`).join('')}</select></div>
       <div><label for="msa">At</label><input id="msa" type="time" value="${esc(UI.wx.shiftAt)}" data-act="wxIn" data-k="shiftAt"></div></div>`:''}
-    <div class="row" style="margin-top:14px">${R.wind?`<b>${R.wind.dir} ${R.wind.spd} mph</b><span class="mut">gusts ${R.wind.gust}${R.wind.shift?` · shifts ${R.wind.shift.from}→${R.wind.shift.to}`:''}</span>`:'<b>No wind entered</b>'}${wxChip(c)}</div>
+    <div class="row" style="margin-top:14px">${R.wind?`<b>${R.wind.dir} ${R.wind.spd} mph</b><span class="mut">gusts ${R.wind.gust}${R.wind.shift?` · shifts ${R.wind.shift.from}→${R.wind.shift.to}`:''}</span>`:`<b>${wxFor(c).mode==='manual'?'No wind entered':'No forecast yet'}</b>`}${wxChip(c)}</div>
     <p class="sm mut" style="margin-top:6px">Window ${fTime(R.w.start,c.tz)}–${fTime(R.w.end,c.tz)}. Wind is the direction it blows from.</p>
   </section>
   <details class="more card" style="margin-top:12px"><summary>How the fit score works</summary><div class="sm">
     <p>The fit score (0–100) ranks stands for this hunt. <b>It is not a probability of seeing deer.</b></p>
-    <p style="margin-top:8px"><b>First, hard rules:</b> stands that need an impassable crossing, are reserved by someone else, or are marked unsafe are listed as unavailable. Stands whose wind rating is poor for most of the window are listed separately.</p>
-    <p style="margin-top:8px"><b>Then points:</b> Wind 50 (average of each hour's rating for this stand: Best 3, Good 2, Poor 1, Avoid 0) · Tier 20 (S 20, A 17, B 13, C 9, D 5, F 1) · Recent activity 20 (deer per sit over 30 days and camera deer detections per day of uptime, each compared with the camp average; neutral 10 when there is too little data) · Rest 10 (minus 5 per sit in the last 3 days).</p>
-    <p style="margin-top:8px"><b>Stand type:</b> on a marginal (Poor) wind, a box blind counts a half step better and a ground blind a half step worse. Turn this off in Camp → Settings.</p>
-    <p style="margin-top:8px">Unknown crossings and unverified reports are flagged, never hidden.</p></div></details>
+    <p style="margin-top:8px"><b>First, hard rules:</b> stands reserved by someone else, or are marked unsafe are listed as unavailable. Stands whose wind rating is poor for most of the window are listed separately.</p>
+    <p style="margin-top:8px"><b>Then points:</b> Wind 50 (average of each hour's letter grade for this stand: S 5, A 4, B 3, C 2, D 1, F 0) · Tier 20 (S 20, A 17, B 13, C 9, D 5, F 1) · Recent activity 20 (deer per sit over 30 days and camera deer detections per day of uptime, each compared with the camp average; neutral 10 when there is too little data) · Rest 10 (minus 5 per sit in the last 3 days).</p>
+    <p style="margin-top:8px"><b>Stand type:</b> on a marginal (C or D) wind, a box blind counts a half grade better and a ground blind a half step worse. Turn this off in Settings.</p>
+</div></details>
   <section class="sec"><div class="sech"><h2>Recommended · ${R.rec.length}</h2></div>${R.rec.map((x,i)=>card(x,i,'rec')).join('')||'<div class="empty">No stands suit this wind.</div>'}</section>
   ${R.poor.length?`<section class="sec"><div class="sech"><h2>Poor wind today · ${R.poor.length}</h2></div><details class="more"><summary>Show ${R.poor.length} stands</summary>${R.poor.map((x,i)=>card(x,i,'poor')).join('')}</details></section>`:''}
   ${R.unavailable.length?`<section class="sec"><div class="sech"><h2>Unavailable · ${R.unavailable.length}</h2></div>${R.unavailable.map((x,i)=>card(x,i,'un')).join('')}</section>`:''}
@@ -177,7 +171,7 @@ function vPlans(){
   const past=c.plans.filter(p=>p.done);
   const pc=p=>{const b=briefing(c,p,wxFor(c));const W=b.R;
     return `<article class="card" style="margin-bottom:14px"><div class="row sp"><div><h2>${esc(sesLabel(c,p.ymd,p.session))}</h2><div class="sm mut">${esc(fDayLong(atLocal(p.ymd,'12:00',c.tz),c.tz))}</div></div>${srcChip(p)}</div>
-     <div class="list" style="margin-top:12px">${b.cands.map(x=>`<a class="li" href="#stand-${esc(x.stand.id)}"><div class="grow"><b>${esc(x.stand.name)}</b>${x===b.best?' '+stat('ok','Best now'):''}<div class="sm mut">${x.excluded?esc(x.excluded):x.windAvg!=null&&x.windAvg<1.5?'Poor wind for this hunt':esc((x.reasons[0]||['',''])[1])}</div></div>${x.fit!=null&&!x.excluded?`<div class="fit"><b>${x.fit}</b><small class="mut">fit</small></div>`:''}</a>`).join('')}</div>
+     <div class="list" style="margin-top:12px">${b.cands.map(x=>`<a class="li" href="#stand-${esc(x.stand.id)}"><div class="grow"><b>${esc(x.stand.name)}</b>${x===b.best?' '+stat('ok','Best now'):''}<div class="sm mut">${x.excluded?esc(x.excluded):x.windAvg!=null&&x.windAvg<POOR?'Poor wind for this hunt':esc((x.reasons[0]||['',''])[1])}</div></div>${x.fit!=null&&!x.excluded?`<div class="fit"><b>${x.fit}</b><small class="mut">fit</small></div>`:''}</a>`).join('')}</div>
      ${b.changes.length?`<div style="margin-top:12px">${b.changes.map(ch=>statusBox('warn','Changed since you saved',ch)).join('')}</div>`:p.snapshot?`<p class="sm mut" style="margin-top:10px">${SI.ok} No meaningful change since saved ${esc(fAgo(p.snapshot.at))}.</p>`:''}
      <dl class="kv" style="margin-top:14px"><dt>Briefing</dt><dd>${esc(p.brief)}</dd><dt>Leave camp</dt><dd>${esc(p.depart||'—')}</dd><dt>Done by</dt><dd>${esc(p.end)}</dd><dt>Notify</dt><dd>${Object.entries(p.notify).filter(e=>e[1]).map(e=>({briefing:'Briefing',changes:'Meaningful changes',depart:'Departure reminder',checkin:'Post-hunt check-in'})[e[0]]).join(', ')||'Off'}</dd></dl>
      <p class="sm" style="margin-top:8px">${stat('unk','Push not connected')} <span class="mut">Nothing is sent yet; preview shows what would be.</span></p>
@@ -249,8 +243,7 @@ function vStand(id){
   const recs=c.records.filter(r=>r.standId===id&&r.kind!=='camera').slice(0,8);
   const camRecs=c.records.filter(r=>r.standId===id&&r.kind==='camera'&&r.species==='Deer'&&r.t>now()-14*DAY);
   const saved=c.shortlist.includes(id);
-  const lbl=['Avoid','Poor','Good','Best'];
-  return shell('stand',`${head(s.name,`Tier ${esc(s.tier)} · ${esc(s.type)} · ${s.travel} min from camp${s.crossing?' · requires creek crossing':''}`,'stands','Stand directory')}
+  return shell('stand',`${head(s.name,`Tier ${esc(s.tier)} · ${esc(s.type)} · ${s.travel} min from camp`,'stands','Stand directory')}
   <div class="row">${srcChip(s)}${s.condition!=='Good'?stat(s.condition==='Unsafe'?'bad':'warn',s.condition):''}</div>
   <div class="acts">
     <button class="btn cu" data-act="logRec" data-k="harvest" data-id="${esc(id)}">${I.target}Add kill</button>
@@ -261,14 +254,14 @@ function vStand(id){
     ${standLL(s)?`<a class="btn" href="${gmapsAt(standLL(s).lat,standLL(s).lng)}" target="_blank" rel="noopener">${I.pin}View location</a>`:`<a class="btn" href="#map">${I.pin}View location</a>`}</div>
   ${s.needsWind?statusBox('warn','Rate this stand\'s winds','It came in from Google Earth without wind ratings, so the stand picker scores it as a poor match for every wind. Tap Edit stand.'):''}
   <div class="grid2">
-   <section class="card"><div class="row sp"><h2>Wind</h2>${x&&R.wind?prov(c.demo&&UI.wx.mode==='demo'?'fcst':'manual'):''}</div>${rose(s,R.wind?R.wind.deg:null)}
-     <p id="roseOut" class="roseout" aria-live="polite">Tap a direction to check it</p><p class="sm mut" style="text-align:center">${R.wind?`Copper arrow: ${esc(sesLabel(c,ns.ymd,ns.ses).toLowerCase())} wind, ${R.wind.dir} ${R.wind.spd} mph. `:''}Denser shading = better wind for this stand.</p>
-     <div class="rategrid" style="margin-top:10px">${DIRS.map(d=>`<div class="sm"><b>${d}</b> ${lbl[s.wind[d]||0]}</div>`).join('')}</div></section>
+   <section class="card"><div class="row sp"><h2>Wind</h2>${x&&R.wind?wxChip(c):''}</div>${rose(s,R.wind?R.wind.deg:null)}
+     <p id="roseOut" class="roseout" aria-live="polite">Tap a direction to check it</p><p class="sm mut" style="text-align:center">${R.wind?`Copper arrow: ${esc(sesLabel(c,ns.ymd,ns.ses).toLowerCase())} wind, ${R.wind.dir} ${R.wind.spd} mph. `:''}Longer, denser wedge = better grade for that wind.</p>
+     <div class="gradeline" style="margin-top:10px">${DIRS.map(d=>`<div class="wg${s.wind[d]||0}"><small>${d}</small><b>${gradeOf(s.wind[d])}</b></div>`).join('')}</div></section>
    <section class="card"><h2>${esc(sesLabel(c,ns.ymd,ns.ses))}</h2>
      ${x?(x.excluded?statusBox('bad','Not available',x.excluded):`<div class="row sp" style="margin-top:8px"><span class="mut">Fit score</span><span class="num n2">${x.fit??'—'}<span class="sm mut">/100</span></span></div>${why([...x.reasons,...x.flags])}${x.leave?`<p style="margin-top:10px"><b>Leave camp by ${fTime(x.leave,c.tz)}</b></p>`:''}`):''}
      ${R.hrs.length?`<div style="margin-top:12px">${windStrip(R.hrs,c,s)}</div>`:''}</section>
   </div>
-  <section class="sec"><div class="sech"><h2>Access</h2></div><dl class="kv card"><dt>Route</dt><dd>${esc(s.route||'Not entered')}</dd><dt>Travel</dt><dd>${s.travel} min</dd><dt>Creek crossing</dt><dd>${s.crossing?'Required — '+esc(crossingState(c).label):'Not required'}</dd>
+  <section class="sec"><div class="sech"><h2>Access</h2></div><dl class="kv card"><dt>Route</dt><dd>${esc(s.route||'Not entered')}</dd><dt>Travel</dt><dd>${s.travel} min</dd>
     <dt>GPS</dt><dd>${standLL(s)?`${standLL(s).lat.toFixed(5)}, ${standLL(s).lng.toFixed(5)} · <a href="${gmapsAt(standLL(s).lat,standLL(s).lng)}" target="_blank" rel="noopener">Google Maps</a> · <a href="${gmapsTo(standLL(s).lat,standLL(s).lng)}" target="_blank" rel="noopener">Directions</a>`:'Not entered'}</dd>${s.distMi!=null?`<dt>From camp</dt><dd>${s.distMi} mi straight line</dd>`:''}<dt>Map link</dt><dd>${/^https?:\/\//i.test(s.link)?`<a href="${esc(s.link)}" target="_blank" rel="noopener">Open saved link</a>`:'None'}</dd>${s.notes?`<dt>Notes</dt><dd>${esc(s.notes)}</dd>`:''}</dl></section>
   <section class="sec"><div class="sech"><h2>Linked equipment</h2></div><div class="grid2">
     ${f?feederCard(c,f):`<div class="empty">No feeder assigned.</div>`}
@@ -297,17 +290,17 @@ function vStands(){
   const sorts={Name:(a,b)=>a.stand.name.localeCompare(b.stand.name),Tier:(a,b)=>a.stand.tier.localeCompare(b.stand.tier)||a.stand.name.localeCompare(b.stand.name),'Best today':(a,b)=>(!!a.excluded-!!b.excluded)||(b.fit??0)-(a.fit??0)};
   const list=R.all.filter(x=>(UI.tier==='All'||x.stand.tier===UI.tier)).sort(sorts[UI.ssort]||sorts.Name);
   const card=x=>{const s=x.stand;const f=c.feeders.find(z=>z.id===s.feederId);const fk=f?feederCalc(f):null;const last=c.records.find(r=>r.standId===s.id&&(r.kind==='sit'||r.kind==='harvest'||r.kind==='sighting'));
-    const st=x.excluded?(x.resv?stat('warn','Reserved · '+x.resv.by):stat('bad','Unavailable')):x.resv?stat('ok','Yours'):x.windAvg!=null&&x.windAvg>=2.5?stat('ok','Good wind'):'';
+    const st=x.excluded?(x.resv?stat('warn','Reserved · '+x.resv.by):stat('bad','Unavailable')):x.resv?stat('ok','Yours'):x.windAvg!=null&&x.windAvg>=3?stat('ok','Good wind'):'';
     return `<a class="scard" href="#stand-${esc(s.id)}" data-name="${esc(s.name.toLowerCase())}">${miniRose(s)}<div><b><span class="tier ${esc(s.tier)}">${esc(s.tier)}</span>${esc(s.name)}</b>
-     <div class="meta">${esc(s.type)} · ${s.travel} min${s.crossing?' · creek':''}${fk?` · feeder ${fk.pct}%`:''}</div>
+     <div class="meta">${esc(s.type)} · ${s.travel} min${fk?` · feeder ${fk.pct}%`:''}</div>
      <div class="meta">${last?'Last hunted '+(now()-last.t<60*DAY?esc(fAgo(last.t)):esc(fmtr(c.tz,{month:'short',year:'numeric'}).format(new Date(last.t)))):'No hunts logged'}</div>${st?`<div style="margin-top:4px">${st}</div>`:''}</div></a>`};
   return shell('stands',`${head(`Stand directory`,`${c.stands.length} stands at ${esc(c.name)}. Status is for ${esc(sesLabel(c,ns.ymd,ns.ses).toLowerCase())}.`)}
   <div class="sbig">${I.pick}<input id="sq" type="search" placeholder="Find a stand by name" value="${esc(UI.q)}" data-act="sq" aria-label="Search stands"></div>
   <div class="row" style="margin-top:12px"><div class="seg" role="group" aria-label="Tier" style="flex:1 1 260px">${['All',...TIERS].map(t=>`<button data-act="tier" data-t="${t}" aria-pressed="${UI.tier===t}">${t==='All'?'All':t}</button>`).join('')}</div>
    <div class="seg" role="group" aria-label="Sort" style="flex:1 1 260px">${Object.keys(sorts).map(k=>`<button data-act="ssort" data-k="${k}" aria-pressed="${(UI.ssort||'Name')===k}">${k}</button>`).join('')}</div></div>
-  ${can(c,'admin')?`<div class="row" style="margin-top:12px"><button class="btn cu" data-act="bulkStands">${I.edit}Rate stands from a list</button><button class="btn" data-act="editStand" data-id="">${I.plus}Add stand</button></div>`:''}
+  ${can(c,'admin')?`<div class="row" style="margin-top:12px"><button class="btn cu" data-act="bulkStands">${I.photo}Grade stands from a chart</button><button class="btn" data-act="editStand" data-id="">${I.plus}Add stand</button></div>`:''}
   <div class="sgrid" style="margin-top:14px" id="standlist">${list.map(card).join('')||'<div class="empty">No stands yet.</div>'}</div>
-  <p class="sm mut" style="margin-top:10px">The small rose shows each stand's good winds — copper is best.</p>`);
+  <p class="sm mut" style="margin-top:10px">The small rose shows each stand's good winds — copper means an A or S grade.</p>`);
 }
 function vMap(){
   const c=camp();const geo=hasGeo(c);const L=UI.layers;
@@ -336,12 +329,9 @@ function vMap(){
    <button class="btn ${UI.editStands?'on':''}" data-act="mlEditStands" aria-pressed="${!!UI.editStands}">${I.pin}${UI.editStands?'Done moving':'Move or delete stands'}</button>
    <button class="btn" data-act="mlTrace" data-k="trail">${I.edit}Draw a trail</button>
    <button class="btn" data-act="mlSetCamp">${I.home}${campPt(c)?'Move camp spot':'Set camp spot'}</button>
-   <button class="btn" data-act="mlTrace" data-k="creek" title="BuckBase needs the creek as a line to tell which stands are across it">${I.creek}Trace the creek</button>
    <button class="btn" data-act="importMap">${I.plus}Import again / add file</button>
    ${c.lat?`<a class="btn ghost" href="${gmapsAt(c.lat,c.lon)}" target="_blank" rel="noopener">${I.pin}Google Maps</a>`:''}</div>
   ${(()=>{const ns=nextSession(c);const W=rankStands(c,ns.ymd,ns.ses,wxFor(c)).wind;return W?`<p class="sm" style="margin-top:8px"><span class="glowkey"></span> Glowing stands suit ${esc(sesLabel(c,ns.ymd,ns.ses).toLowerCase())}'s <b>${W.dir} ${W.spd} mph</b> wind. Faded ones don't.</p>`:''})()}
-  ${!campPt(c)?`<p class="sm" style="margin-top:8px">${SI.warn} Set the camp spot so BuckBase can tell which stands are across the creek.</p>`:''}
-  ${campPt(c)&&!(c.geo.lines||[]).some(l=>l.kind==='creek')?`<p class="sm" style="margin-top:8px">${SI.unk} The creek shows on satellite, but BuckBase can't read pictures — trace it once (or mark an imported line as the creek) so stands across it get flagged.</p>`:''}
   <section class="sec"><div class="sech"><h2>Lines on the map · ${lines.length}</h2><span class="sm mut">tap a line on the map to change it too</span></div>
    ${lines.length?`<div class="list">${lines.map((l,i)=>`<div class="li"><span class="lsw ${esc(l.kind)}"></span><div class="grow"><b>${esc(l.name)}</b><div class="sm mut">${l.src==='usgs'?'USGS stream map':l.src==='drawn'?'Drawn here':'Your Google Earth file'}${l.inter?' · intermittent':''}</div></div>
      <select data-act="mlLineSel" data-i="${i}" aria-label="Type of ${esc(l.name)}" style="width:auto;min-width:120px">${[['creek','Creek / water'],['trail','Trail'],['road','Road']].map(([k,t])=>`<option value="${k}" ${l.kind===k?'selected':''}>${t}</option>`).join('')}</select>
@@ -399,9 +389,9 @@ function vManage(){
    <a class="card" href="#projects" style="text-decoration:none"><div class="row sp"><h2>Projects</h2><span class="chev">${I.chev}</span></div><p class="num n2" style="margin-top:8px">${c.projects.filter(p=>p.status!=='Done').length} open</p><p class="mut">${c.projects.filter(p=>p.status==='Suggested').length} suggested · next work weekend ${(()=>{const t=ymdOf(now(),c.tz);const w=c.events.filter(e=>e.kind==='work'&&e.start>=t).sort((a,b)=>a.start.localeCompare(b.start))[0];return w?esc(fRange(c,w)):'not set'})()}</p></a>
    <a class="card" href="#feeders" style="text-decoration:none"><div class="row sp"><h2>Feeders</h2><span class="chev">${I.chev}</span></div><p class="num n2" style="margin-top:8px">${low.length} low</p><p class="mut">${c.feeders.length} feeders · ${Math.ceil(sum(fs.map(x=>x.k.toFill))/50)} bags to top off all ${prov('est')}</p></a>
    <div class="card"><h2>Equipment</h2><div class="list" style="margin-top:8px">${c.equipment.map(e=>`<div class="li"><div class="grow"><b>${esc(e.name)}</b><div class="sm mut">${esc(e.notes||'')} · due ${esc(fDay(e.due,c.tz))}</div></div>${stat(e.status==='Good'?'ok':'warn',e.status)}</div>`).join('')}</div></div>
-   <div class="card"><div class="row sp"><h2>Members · ${c.members.length}</h2><a class="btn ghost" href="#families">Families</a><button class="btn cu" data-act="invite">${I.chat}Invite by text</button></div><div class="list" style="margin-top:8px">${c.members.map(m=>`<button class="li" data-act="member" data-id="${esc(m.id)}" style="width:100%;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;cursor:pointer"><span class="grow"><b>${famDot(c,m.name)}${esc(m.name)}</b><div class="sm mut">${esc(famOf(c,m.name)?.name||'')} · since ${esc((m.since||'').slice(0,4))}</div></span><span class="sm mut">${esc(m.role)}</span></button>`).join('')}</div>
+   <div class="card"><div class="row sp"><h2>Members · ${c.members.length}</h2><a class="btn ghost" href="#families">Families</a><button class="btn cu" data-act="invite">${I.chat}Invite someone</button></div><div class="list" style="margin-top:8px">${c.members.map(m=>`<button class="li" data-act="member" data-id="${esc(m.id)}" style="width:100%;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;cursor:pointer"><span class="grow"><b>${famDot(c,m.name)}${esc(m.name)}</b><div class="sm mut">${esc(famOf(c,m.name)?.name||'')} · since ${esc((m.since||'').slice(0,4))}</div></span><span class="sm mut">${esc(m.role)}</span></button>`).join('')}</div>
      ${c.invites.length?`<h3 style="margin-top:14px">Invites</h3><div class="list" style="margin-top:6px">${c.invites.slice(0,6).map(inv=>{const st=inviteState(inv);return `<div class="li"><div class="grow"><b style="letter-spacing:.06em">${esc(fmtCode(inv.code))}</b>${inv.note?' · '+esc(inv.note):''}<div class="sm mut">${esc(inv.role)} · used ${inv.uses}${inv.max?'/'+inv.max:''} · ${esc(fAgo(inv.created))}</div></div>${st==='Active'?`<button class="btn" data-act="shareInv" data-id="${esc(inv.code)}">Send</button><button class="btn ghost" data-act="revokeInv" data-id="${esc(inv.code)}">Turn off</button>`:stat('unk',st)}</div>`}).join('')}</div>`:''}
-     <p class="sm mut" style="margin-top:6px">Admins can edit stands, delete records and manage members. Members can log hunts, sightings and crossing reports.</p></div>
+     <p class="sm mut" style="margin-top:6px">Admins can edit stands, delete records and manage members. Members can log hunts, sightings and camera notests.</p></div>
    <div class="card"><h2>Reservations</h2><div class="list" style="margin-top:8px">${c.reservations.map(r=>`<div class="li"><div class="grow"><b>${esc(standById(c,r.standId)?.name||'?')}</b><div class="sm mut">${esc(sesLabel(c,r.ymd,r.session))} · ${esc(r.by)}</div></div>${srcChip(r)}</div>`).join('')||'<div class="empty">None.</div>'}</div></div>
    <div class="card"><h2>Food plots</h2><div class="list" style="margin-top:8px">${c.plots.map(p=>`<div class="li"><div class="grow"><b>${esc(p.name)}</b><div class="sm mut">${p.acres} ac · ${esc(p.crop)} · planted ${esc(fAgo(p.planted))}</div></div></div>`).join('')||'<div class="empty">None.</div>'}</div></div>
    <div class="card"><h2>Camp rules</h2><p style="margin-top:8px">${esc(c.rules||'None written.')}</p></div>
@@ -689,37 +679,28 @@ function inviteCode(){const a=new Uint32Array(6);crypto.getRandomValues(a);retur
 const fmtCode=k=>k.slice(0,3)+'-'+k.slice(3);
 function appBase(c){const u=(c.appUrl||'').trim();if(u)return u.replace(/#.*$/,'');return location.origin+location.pathname}
 const inviteLink=(c,inv)=>appBase(c)+'#join-'+inv.code;
-const inviteMsg=(c,inv)=>`You're invited to ${c.name} on BuckBase${inv.note?' ('+inv.note+')':''}. Tap to join: ${inviteLink(c,inv)} — or enter code ${fmtCode(inv.code)}.`;
+const inviteMsg=(c,inv)=>`${inv.note?inv.note.split(' ')[0]+', you':'You'}'re invited to ${c.name} on BuckBase. Tap to join: ${inviteLink(c,inv)}`;
 function inviteState(inv){if(inv.revoked)return 'Revoked';if(inv.expires&&inv.expires<now())return 'Expired';if(inv.max&&inv.uses>=inv.max)return 'Used up';return 'Active'}
 function findInvite(code){code=(code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');for(const c of STORE.camps){const inv=(c.invites||[]).find(i=>i.code===code);if(inv)return {c,inv}}return null}
 function inviteDialog(c){
-  openDialog('Invite to '+c.name,`
-   ${fld('note','Who is it for? (optional)','','text','placeholder="e.g. Jake + his son"')}
-   <div class="f2"><div>${sel('role','They join as',[['Member','Member'],['Admin','Admin']],'Member')}</div><div>${sel('exp','Link expires',[['7','In 7 days'],['30','In 30 days'],['0','Never']],'7')}</div></div>
-   ${c.families.length?sel('fam','Their family',[['','Not set'],...c.families.map(f=>[f.id,f.name])],''):''}
-   ${sel('max','How many people can use it',[['1','Just one person'],['5','Up to 5'],['0','Anyone with the link']],'1')}
-   ${fld('appUrl','BuckBase web address',c.appUrl||'','url','placeholder="https://buckbase.pages.dev"')}
-   <p class="hint">The address people will open. Set it once you're on Cloudflare; until then the link uses this page's address.</p>`,
-   {submit:'Create invite link',onSubmit:v=>{
-     if(v.appUrl&&!/^https:\/\//i.test(v.appUrl))throw Error('The web address should start with https://');
-     c.appUrl=v.appUrl.trim();
-     const inv={code:inviteCode(),familyId:v.fam||'',role:v.role,note:v.note.trim(),by:c.me,created:now(),expires:+v.exp?now()+(+v.exp)*DAY:0,max:+v.max,uses:0,src:'user'};
-     c.invites.unshift(inv);save();dlg.close();shareInvite(c,inv);return false;
+  openDialog('Invite someone',`
+   ${fld('note','Their name','','text','placeholder="e.g. Jake Carter" autocomplete="off"')}
+   ${c.families.length?sel('fam','Family (optional)',[['','—'],...c.families.map(f=>[f.id,f.name])],''):''}
+   <label class="check"><input type="checkbox" name="admin">Let them edit stands and manage the camp (admin)</label>
+   <p class="hint">The link works once and expires in 30 days.</p>`,
+   {submit:'Next: send it',onSubmit:v=>{
+     const inv={code:inviteCode(),familyId:v.fam||'',role:v.admin?'Admin':'Member',note:v.note.trim(),by:c.me,created:now(),expires:now()+30*DAY,max:1,uses:0,src:'user'};
+     c.invites.unshift(inv);save();shareInvite(c,inv);return false;
    }});
 }
 function shareInvite(c,inv){
   const msg=inviteMsg(c,inv),link=inviteLink(c,inv);
-  openDialog('Send the invite',`
-   <div class="invcode" aria-label="Invite code ${esc(fmtCode(inv.code))}">${fmtCode(inv.code).split('').map((ch,i)=>`<span style="animation-delay:${i*60}ms">${esc(ch)}</span>`).join('')}</div>
-   <p class="mut sm" style="text-align:center">${esc(inv.role)} · ${inv.expires?'expires '+esc(fDay(inv.expires,c.tz)):'never expires'} · ${inv.max?inv.max+' use'+(inv.max>1?'s':''):'unlimited'}</p>
-   <div class="qr" id="qr" aria-hidden="true"></div>
-   <label for="invmsg">Message</label><textarea id="invmsg" readonly rows="4">${esc(msg)}</textarea>
-   <div class="row dbtns" style="margin-top:10px">
-    <a class="btn cu" href="sms:?&body=${encodeURIComponent(msg)}">${I.chat}Text it</a>
-    <button type="button" class="btn pri" data-act="copyText" data-t="${esc(msg)}">Copy message</button>
-    <button type="button" class="btn" data-act="copyText" data-t="${esc(link)}">Copy link</button></div>
-   <p class="hint">"Text it" opens your phone's Messages app. If it doesn't, copy the message and paste it into a text or group chat. They can also scan the code above at camp.</p>
-   ${statusBox('unk','Works on this device until the server is up','Right now the link only opens in this browser. Once BuckBase runs on Cloudflare with its database, the same link works on anyone\'s phone.')}`);
+  openDialog(inv.note?`Send to ${inv.note}`:'Send the invite',`
+   <p class="mut" style="margin-top:10px">Tap <b>Text it</b>, pick ${inv.note?esc(inv.note.split(' ')[0]):'them'} in Messages and hit send. That's it.</p>
+   <a class="btn big cu" style="margin-top:14px;width:100%" href="sms:?&body=${encodeURIComponent(msg)}">${I.chat}Text it</a>
+   <button type="button" class="btn big" style="margin-top:8px;width:100%" data-act="copyText" data-t="${esc(msg)}">Copy invite</button>
+   <details class="more" style="margin-top:12px"><summary>Show a code to scan at camp</summary><div class="invcode" aria-label="Invite code ${esc(fmtCode(inv.code))}">${fmtCode(inv.code).split('').map((ch,i)=>`<span style="animation-delay:${i*60}ms">${esc(ch)}</span>`).join('')}</div><div class="qr" id="qr" aria-hidden="true"></div></details>
+   <p class="hint" style="margin-top:12px">Heads up: until the shared camp database is switched on, people who join get their own copy of BuckBase — your stands and history won't show on their phone yet.</p>`);
   try{if(window.qrcode){const q=qrcode(0,'M');q.addData(link);q.make();$('#qr').innerHTML=q.createSvgTag({cellSize:5,margin:2,scalable:true})}}catch(e){}
 }
 function vJoin(code){
@@ -770,7 +751,7 @@ function vHistory(){
   <div class="stats"><div class="card"><div class="num n2" data-count="${age}">${age}</div><div class="mut sm">seasons</div></div><div class="card"><div class="num n2" data-count="${c.members.length}">${c.members.length}</div><div class="mut sm">members</div></div>
    <div class="card"><div class="num n2" data-count="${ks.length}">${ks.length}</div><div class="mut sm">kills logged</div></div><div class="card"><div class="num n2" data-count="${ks.filter(r=>kSpecies(r)==='Buck').length}">${ks.filter(r=>kSpecies(r)==='Buck').length}</div><div class="mut sm">bucks</div></div>
    <div class="card"><div class="num n2" data-count="${c.records.filter(r=>r.kind==='sit').length}">${c.records.filter(r=>r.kind==='sit').length}</div><div class="mut sm">hunts logged</div></div></div>
-  <section class="sec"><div class="sech"><h2>Members</h2>${can(c,'admin')?`<button class="btn" data-act="invite">${I.plus}Invite by text</button>`:''}</div>
+  <section class="sec"><div class="sech"><h2>Members</h2>${can(c,'admin')?`<button class="btn" data-act="invite">${I.plus}Invite someone</button>`:''}</div>
    ${famGroups(c).map(({f,ms})=>`<h3 class="famh"><i class="fdot big" style="background:${f.color}"></i>${esc(f.name)} <span class="sm mut">· ${ms.length}</span></h3><div class="mgrid">${[...ms].sort((a,b)=>(a.since||'').localeCompare(b.since||'')).map((m,i)=>memberCard(c,m,i)).join('')}</div>`).join('')}
    <p class="sm mut" style="margin-top:6px">The ring is how much of the camp's history each member has been part of. <a href="#families">Manage families</a> · <a href="#fame">Hall of Fame</a></p></section>
   ${recs.length?`<section class="sec"><div class="sech"><h2>Camp records</h2><a href="#kills">All kills</a></div><div class="grid2">${recs.map(([t,v,r])=>`<button class="card rec" data-act="kill" data-id="${esc(r.id)}"><div class="mut sm">${esc(t)}</div><div class="num n1">${esc(v)}</div><div>${esc(r.hunter)} · ${esc(standById(c,r.standId)?.name||'—')}</div><div class="sm mut">${esc(fDay(r.t,c.tz))}, ${new Date(r.t).getFullYear()}</div></button>`).join('')}</div></section>`:''}
@@ -788,7 +769,7 @@ function memberDialog(c,m){
 }
 
 /* ---------- motion helpers ---------- */
-const RM=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+const RM=()=>!!STORE.prefs.calm||matchMedia('(prefers-reduced-motion: reduce)').matches;
 function windParticles(cv){
   if(RM()||cv._on)return;cv._on=true;const ctx=cv.getContext('2d');if(!ctx)return;
   const deg=(+cv.dataset.deg+180)%360*Math.PI/180,mph=Math.max(2,+cv.dataset.mph||5);
@@ -915,7 +896,7 @@ function vFame(){
 function vFamilies(){
   const c=camp();const G=famGroups(c);
   return shell('families',`${head('Families',`${c.families.length} families · ${c.members.length} members`,'fame','Hall of Fame')}
-   ${can(c,'admin')?`<div class="row"><button class="btn cu" data-act="editFamily" data-id="">${I.plus}Add family</button><button class="btn" data-act="invite">${I.chat}Invite by text</button></div>`:''}
+   ${can(c,'admin')?`<div class="row"><button class="btn cu" data-act="editFamily" data-id="">${I.plus}Add family</button><button class="btn" data-act="invite">${I.chat}Invite someone</button></div>`:''}
    ${G.map(({f,ms})=>{const ks=allKills(c).filter(r=>ms.some(m=>m.name===r.hunter));
      return `<section class="sec famsec" style="--fc:${f.color}"><div class="sech"><h2><i class="fdot big" style="background:${f.color}"></i>${esc(f.name)}</h2>${f.id&&can(c,'admin')?`<button class="btn ghost" data-act="editFamily" data-id="${esc(f.id)}">Edit</button>`:''}</div>
       <p class="sm mut">${ms.length} member${ms.length===1?'':'s'} · ${ks.length} kills all time · since ${esc(String(Math.min(...ms.map(m=>+(m.since||'9999').slice(0,4)))))}</p>
@@ -1067,9 +1048,8 @@ function importPreview(c){
      ${p.kind==='stand'?`<select data-imp-match="${i}" aria-label="Match ${esc(p.name)}"><option value="new" ${p.match==='new'?'selected':''}>New stand</option>${c.stands.map(s=>`<option value="${esc(s.id)}" ${p.match===s.id?'selected':''}>Update: ${esc(s.name)}</option>`).join('')}</select>`:''}</div>`).join('')}
    <h3 style="margin-top:16px">Options</h3>
    ${c.demo?`<label class="check"><input type="checkbox" id="impRm" ${nS>=5?'checked':''}>Remove sample stands that aren't in this file</label>`:''}
-   <label class="check"><input type="checkbox" id="impSun" checked>Use the property's location for sunrise, sunset and legal light</label>
-   <label class="check"><input type="checkbox" id="impX" checked>Mark stands as "needs the creek crossing" when the creek line sits between camp and the stand (you can change any stand later)</label>`,
-   {submit:`Import ${nS} stand${nS===1?'':'s'}`,onSubmit:()=>{applyImport(c,{rm:$('#impRm')?.checked,sun:$('#impSun').checked,x:$('#impX').checked});return false}});
+   <label class="check"><input type="checkbox" id="impSun" checked>Use the property's location for sunrise, sunset and legal light</label>`,
+   {submit:`Import ${nS} stand${nS===1?'':'s'}`,onSubmit:()=>{applyImport(c,{rm:$('#impRm')?.checked,sun:$('#impSun').checked,x:false});return false}});
 }
 function applyImport(c,o){
   const g=IMP.g;
@@ -1095,7 +1075,7 @@ function applyImport(c,o){
     if(!k){k={id:newId('c'),name:p.name,model:'Tactacam Reveal',standId:st?.id||null,battery:null,signal:null,lastSync:null,uptimeDays14:null,status:'Not connected',src:'user'};c.cameras.push(k)}
     Object.assign(k,{lat:p.lat,lng:p.lng});if(st&&!k.standId){k.standId=st.id;st.cameraId=st.cameraId||k.id}}
   const cp=campPt(c);
-  if(o.x&&cp)c.stands.filter(s=>s.lat!=null).forEach(s=>{s.crossing=crossesCreek(c.geo,cp,s)});
+  if(o.x&&cp)c.stands.filter(s=>s.lat!=null).forEach(s=>{s.crossing=false});
   if(cp)c.stands.filter(s=>s.lat!=null&&(!s.travel||s.src==='user')).forEach(s=>{s.distMi=+distMi(cp,s).toFixed(2)});
   if(o.sun){const ctr=geoCenter({polys:g.polys,points:g.points});if(ctr){c.lat=+ctr.lat.toFixed(4);c.lon=+ctr.lng.toFixed(4)}}
   syncStandXY(c);IMP=null;c.fc=null;save();dlg.close();if(location.hash==='#setup'){UI.setupStep='winds'}else location.hash='map';render();loadForecast(c,true);setTimeout(()=>burst(),200);
@@ -1228,7 +1208,7 @@ function lmData(c){
     draft:fc(T&&T.pts.length?[...(T.pts.length>1?[{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:T.pts}}]:[]),...T.pts.map(p=>({type:'Feature',properties:{},geometry:{type:'Point',coordinates:p}}))]:[])};
 }
 function lmRefresh(c){if(!LM)return;const D=lmData(c);['polys','lines','draft'].forEach(k=>{const s=LM.map.getSource(k);s&&s.setData(D[k])})}
-function recomputeCrossings(c){const cp=campPt(c);if(!cp)return false;c.stands.filter(s=>s.lat!=null).forEach(s=>{s.crossing=crossesCreek(c.geo,cp,s)});return true}
+function recomputeCrossings(c){return false} // creek-crossing checks are off (v0.13)
 function lmRebuild(){if(LM){UI.mapView={center:LM.map.getCenter().toArray(),zoom:LM.map.getZoom(),bearing:LM.map.getBearing()};try{LM.map.remove()}catch(e){}LM=null}initLiveMap(camp())}
 async function initLiveMap(c){
   const el=$('#livemap');if(!el||(LM&&LM.el===el))return;if(LM){try{LM.map.remove()}catch(e){}LM=null}
@@ -1288,18 +1268,18 @@ function lmMarkers(c){
   const add=(el,ll,cls)=>{el.classList.add('lmk',cls);const m=new maplibregl.Marker({element:el,anchor:'bottom'}).setLngLat(ll).addTo(map);LM.markers.push(m);return m};
   const hasWind=R.hrs.length>0;
   c.stands.filter(s=>s.lat!=null).forEach((s,i)=>{const x=by[s.id];const state=x&&x.excluded?(x.resv?'res':'out'):'';
-    const glow=!hasWind||!x||x.excluded?'':x.windAvg>=2.5?'g3':x.windAvg>=1.5?'g2':'g0';
+    const glow=!hasWind||!x||x.excluded?'':x.windAvg>=3?'g3':x.windAvg>=1.5?'g2':'g0';
     const el=document.createElement('button');el.type='button';el.className=`mst t${esc(s.tier)} ${state} ${glow} ${UI.editStands?'drag':''}`;el.style.animationDelay=Math.min(i,20)*30+'ms';el.setAttribute('aria-label',s.name);
     el.innerHTML=`<span class="ml">${esc(s.name)}</span><i></i>`;
     el.addEventListener('click',ev=>{ev.stopPropagation();if(UI.trace||UI.setCamp||UI.addStand)return;
       if(UI.editStands){new maplibregl.Popup({offset:26,maxWidth:'260px',className:'lmpop'}).setLngLat([s.lng,s.lat]).setHTML(`<b style="font-size:17px">${esc(s.name)}</b><div class="sm mut">Drag the pin to move it.</div><div class="lmkinds"><button class="btn" data-act="editStand" data-id="${esc(s.id)}">${I.edit}Edit</button><button class="btn danger" data-act="delStand" data-id="${esc(s.id)}">Delete</button></div>`).addTo(map);return}
       new maplibregl.Popup({offset:26,maxWidth:'270px',className:'lmpop'}).setLngLat([s.lng,s.lat]).setHTML(`<b style="font-size:17px">${esc(s.name)}</b>
-       <div class="sm mut">Tier ${esc(s.tier)} · ${esc(s.type)}${s.distMi!=null?` · ${s.distMi} mi from camp`:''}${s.crossing?' · crosses creek':''}</div>
+       <div class="sm mut">Tier ${esc(s.tier)} · ${esc(s.type)}${s.distMi!=null?` · ${s.distMi} mi from camp`:''}</div>
        ${x?(x.excluded?`<div class="sm" style="color:var(--bad);margin-top:4px">${esc(x.excluded)}</div>`:x.fit!=null?`<div class="sm" style="margin-top:4px"><b>${x.fit}</b>/100 fit ${esc(sesLabel(c,ns.ymd,ns.ses).toLowerCase())}</div>`:''):''}
        <div class="lmkinds"><a class="btn pri" href="#stand-${esc(s.id)}">Open stand</a><a class="btn" href="${gmapsTo(s.lat,s.lng)}" target="_blank" rel="noopener">Directions</a></div>`).addTo(map)});
     const mk=add(el,[s.lng,s.lat],'k-stand');
     if(UI.editStands){mk.setDraggable(true);mk.on('dragend',()=>{const ll=mk.getLngLat();s.lat=+ll.lat.toFixed(6);s.lng=+ll.lng.toFixed(6);s.coords=`${s.lat}, ${s.lng}`;s.edited=true;
-      const cp=campPt(c);if(cp){s.distMi=+distMi(cp,s).toFixed(2);s.crossing=crossesCreek(c.geo,cp,s)}syncStandXY(c);save();toast(`${s.name} moved`)})}});
+      const cp=campPt(c);if(cp){s.distMi=+distMi(cp,s).toFixed(2);s.crossing=false}syncStandXY(c);save();toast(`${s.name} moved`)})}});
   c.cameras.filter(k=>k.lat!=null).forEach(k=>{const el=document.createElement('button');el.type='button';el.className='mcam';el.setAttribute('aria-label',k.name);el.innerHTML=I.cam;
     el.addEventListener('click',ev=>{ev.stopPropagation();new maplibregl.Popup({offset:16,className:'lmpop'}).setLngLat([k.lng,k.lat]).setHTML(`<b>${esc(k.name)}</b><div class="sm mut">${esc(k.model||'Tactacam')}</div><div class="lmkinds"><a class="btn" href="#cameras">Cameras</a></div>`).addTo(map)});
     add(el,[k.lng,k.lat],'k-cam')});
@@ -1312,7 +1292,7 @@ function lmApplyLayers(){if(!LM)return;const L=UI.layers;const vis=(ids,on)=>ids
 function lmTraceBar(){const b=$('#tracebar');if(!b)return;const T=UI.trace;
   if(UI.addStand){b.hidden=false;b.innerHTML=`<span class="grow"><b>Tap where the new stand is.</b></span><button class="btn" data-act="mlCancel">Cancel</button>`;return}
   if(UI.editStands){b.hidden=false;b.innerHTML=`<span class="grow"><b>Drag a stand to move it.</b> Tap one to delete or edit it.</span><button class="btn cu" data-act="mlEditStands">Done</button>`;return}
-  if(UI.setCamp){b.hidden=false;b.innerHTML=`<span class="grow"><b>Tap where camp is.</b> Used for the creek-crossing check and distances.</span><button class="btn" data-act="mlCancel">Cancel</button>`;return}
+  if(UI.setCamp){b.hidden=false;b.innerHTML=`<span class="grow"><b>Tap where camp is.</b> Used for distances to each stand.</span><button class="btn" data-act="mlCancel">Cancel</button>`;return}
   if(!T){b.hidden=true;return}b.hidden=false;
   b.innerHTML=`<span class="grow"><b>Tap along the ${esc(T.kind==='creek'?'creek':T.kind)}</b> · ${T.pts.length} point${T.pts.length===1?'':'s'}</span><button class="btn" data-act="mlUndo" ${T.pts.length?'':'disabled'}>Undo</button><button class="btn cu" data-act="mlDone" ${T.pts.length>1?'':'disabled'}>Done</button><button class="btn ghost" data-act="mlCancel">Cancel</button>`}
 
@@ -1344,47 +1324,85 @@ async function findCreeks(c){
 /* ---------- navigation: five tabs, everything else inside them ---------- */
 const GROUPS=[
   {k:'home',label:'Home',ic:I.home,routes:['home'],subs:[]},
+  {k:'property',label:'Property',ic:I.map,routes:['map','feeders'],subs:[['map','Map'],['feeders','Feeders']]},
   {k:'stands',label:'Stands',ic:I.pick,routes:['pick','stands','stand','draw','plans'],subs:[['pick','Pick my stand'],['stands','All stands'],['draw','Stand draw']]},
   {k:'wildlife',label:'Wildlife',ic:I.wild,routes:['wildlife','cameras','journal'],subs:[['wildlife','Deer activity'],['cameras','Cameras'],['journal','Sightings log']]},
-  {k:'property',label:'Property',ic:I.map,routes:['map','feeders','creek'],subs:[['map','Map'],['feeders','Feeders'],['creek','Creek crossing']]},
-  {k:'camp',label:'Camp',ic:I.users,routes:['calendar','projects','kills','wanted','fame','history','families','settings','manage','sources','more'],subs:[['calendar','Calendar'],['kills','Kills'],['wanted','Wanted'],['fame','Hall of Fame'],['history','History'],['families','Members'],['settings','Settings']]},
+  
+  {k:'camp',label:'Camp',ic:I.users,routes:['calendar','projects','kills','wanted','fame','history','families'],subs:[['calendar','Calendar'],['kills','Kills'],['wanted','Wanted'],['fame','Hall of Fame'],['history','History'],['families','Members']]},
+  {k:'settings',label:'Settings',ic:I.gear,routes:['settings','manage','sources','more','about','help','contact','privacy'],subs:[['settings','Settings'],['help','Help'],['about','About'],['privacy','Privacy'],['contact','Contact']]},
 ];
 const groupOf=r=>GROUPS.find(g=>g.routes.includes(r))||GROUPS[0];
+let _tabPrev=-1,_grpPrev='';
+/* time of day at camp → background tint (dawn / day / dusk / night) */
+function todOf(c){try{const t=now();const d=daylight(ymdOf(t,c.tz),c.lat,c.lon);return t<d.firstLight||t>d.lastLight?'night':t<d.rise+90*MIN?'dawn':t>d.set-90*MIN?'dusk':'day'}catch(e){return 'day'}}
 function themeIsDark(){const t=STORE.prefs.theme;return t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches)}
 function shell(route,inner){
   const c=camp();const r=route.split('-')[0];const g=groupOf(r);
-  const sub=g.subs.length?`<nav class="subnav" aria-label="${esc(g.label)}">${g.subs.map(([k,l])=>`<a href="#${k}" ${k===r||(k==='stands'&&r==='stand')||(k==='wanted'&&r==='wanted')||(k==='calendar'&&r==='projects')||(k==='settings'&&(r==='manage'||r==='sources'))?'aria-current="page"':''}>${esc(l)}</a>`).join('')}</nav>`:'';
-  return `<header class="top"><div class="topin"><a class="mark" href="#home" aria-label="BuckBase home">${logo()}<span>Buck<b>Base</b></span></a>
+  const sub=g.subs.length?`<nav class="subnav ${_grpPrev!==g.k?'enter':''}" aria-label="${esc(g.label)}">${g.subs.map(([k,l])=>`<a href="#${k}" ${k===r||(k==='stands'&&r==='stand')||(k==='wanted'&&r==='wanted')||(k==='calendar'&&r==='projects')||(k==='settings'&&(r==='manage'||r==='sources'||r==='more'))?'aria-current="page"':''}>${esc(l)}</a>`).join('')}</nav>`:'';
+  _grpPrev=g.k;
+  return `<div class="bgfx" aria-hidden="true"><i></i><i></i><i></i></div><header class="top"><div class="topin"><a class="mark" href="#home" aria-label="BuckBase home">${logo()}<span>Buck<b>Base</b></span></a>
     <button class="themebtn" data-act="themeFlip" aria-label="Switch to ${themeIsDark()?'light':'dark'} mode" title="${themeIsDark()?'Light':'Dark'} mode">${themeIsDark()?I.sun:I.moon}</button>
     <button class="campsw" data-act="go" data-h="camps" aria-label="Switch camp, current: ${esc(c.name)}">${I.map}<span>${esc(c.name)}</span></button></div></header>
   <div class="shell"><nav class="rail" aria-label="Main">${GROUPS.map(x=>`<a href="#${x.subs[0]?.[0]||x.k}" ${x===g?'aria-current="page"':''}>${x.ic}${x.label}</a>${x===g&&x.subs.length?`<div class="railsub">${x.subs.map(([k,l])=>`<a href="#${k}" ${k===r?'aria-current="page"':''}>${esc(l)}</a>`).join('')}</div>`:''}`).join('')}</nav>
-  <main id="main" tabindex="-1">${sub}${inner}<p class="foot">BuckBase v0.12</p></main></div>
-  <nav class="tabbar" aria-label="Main">${GROUPS.map(x=>`<a href="#${x.subs[0]?.[0]||x.k}" class="${x.k==='stands'?'pick':''}" ${x===g?'aria-current="page"':''}>${x.ic}<span>${x.label}</span></a>`).join('')}</nav>`;
+  <main id="main" tabindex="-1">${sub}${inner}<p class="foot">BuckBase ${APP_VERSION} · <a href="#help">Help</a> · <a href="#privacy">Privacy</a> · <a href="#contact">Contact</a></p></main></div>
+  <nav class="tabbar" aria-label="Main" style="--n:${GROUPS.length};--i:${_tabPrev<0?GROUPS.indexOf(g):_tabPrev}" data-to="${GROUPS.indexOf(g)}"><span class="tabind" aria-hidden="true"></span>${GROUPS.map(x=>`<a href="#${x.subs[0]?.[0]||x.k}" class="${x.k==='stands'?'pick':''}" ${x===g?'aria-current="page"':''}>${x.ic}<span>${x.label}</span></a>`).join('')}</nav>`;
 }
 
 /* ---------- live forecast: National Weather Service hourly (public domain, US) ---------- */
 const CARD16={N:0,NNE:22.5,NE:45,ENE:67.5,E:90,ESE:112.5,SE:135,SSE:157.5,S:180,SSW:202.5,SW:225,WSW:247.5,W:270,WNW:292.5,NW:315,NNW:337.5};
 let _fcBusy=false;
+const tfetch=(url,ms=9000)=>{const ac=new AbortController();const t=setTimeout(()=>ac.abort(),ms);return fetch(url,{signal:ac.signal,headers:{Accept:'application/geo+json, application/json'}}).then(r=>{clearTimeout(t);if(!r.ok)throw Error('HTTP '+r.status);return r.json()})};
+/* National Weather Service hourly (official US forecast). */
+async function nwsHours(lat,lon){
+  const pt=await tfetch(`https://api.weather.gov/points/${(+lat).toFixed(4)},${(+lon).toFixed(4)}`);
+  const url=pt&&pt.properties&&pt.properties.forecastHourly;if(!url)throw Error('no NWS grid here');
+  const j=await tfetch(url);const ps=(j.properties&&j.properties.periods)||[];
+  const hours=ps.map(p=>{const sp=String(p.windSpeed||'').match(/\d+/g)||[0];const s=Math.round(sp.map(Number).reduce((a,b)=>a+b,0)/sp.length);
+    return {t:Date.parse(p.startTime),dir:CARD16[p.windDirection]??0,spd:s,gust:Math.max(...sp.map(Number)),tempF:p.temperature,pop:p.probabilityOfPrecipitation?.value??0,sky:p.shortForecast,presHpa:null,src:'nws'}}).filter(h=>!isNaN(h.t));
+  return {hours,updated:Date.parse(j.properties.updateTime||j.properties.generatedAt)||Date.now(),office:pt.properties.gridId};
+}
+/* Open-Meteo (blends NOAA models for the US) — backup, and the source of gusts + pressure. */
+async function omHours(lat,lon){
+  const j=await tfetch(`https://api.open-meteo.com/v1/forecast?latitude=${(+lat).toFixed(4)}&longitude=${(+lon).toFixed(4)}&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m,temperature_2m,precipitation_probability,surface_pressure&wind_speed_unit=mph&temperature_unit=fahrenheit&timezone=GMT&forecast_days=7`);
+  const h=j.hourly||{};return (h.time||[]).map((t,i)=>({t:Date.parse(t+':00Z'),dir:Math.round(h.wind_direction_10m[i]??0),spd:Math.round(h.wind_speed_10m[i]??0),gust:Math.round(h.wind_gusts_10m[i]??0),tempF:Math.round(h.temperature_2m[i]??0),pop:h.precipitation_probability?.[i]??null,presHpa:h.surface_pressure?.[i]??null,src:'om'})).filter(x=>!isNaN(x.t));
+}
 async function loadForecast(c,force){
   if(!c||c.demo||_fcBusy||c.lat==null)return;
   if(!force&&c.fc&&Date.now()-c.fc.at<45*MIN&&Math.abs((c.fc.lat||0)-c.lat)<.01)return;
-  _fcBusy=true;
+  if(!force&&c.fcErr&&Date.now()-c.fcErr.at<2*MIN)return;
+  _fcBusy=true;UI.fcBusy=true;
+  const [n,o]=await Promise.allSettled([nwsHours(c.lat,c.lon),omHours(c.lat,c.lon)]);
   try{
-    const pt=await (await fetch(`https://api.weather.gov/points/${(+c.lat).toFixed(4)},${(+c.lon).toFixed(4)}`)).json();
-    const url=pt&&pt.properties&&pt.properties.forecastHourly;if(!url)throw Error('no grid');
-    const j=await (await fetch(url)).json();const ps=(j.properties&&j.properties.periods)||[];
-    const hours=ps.map(p=>{const sp=String(p.windSpeed||'').match(/\d+/g)||[0];const s=Math.round(sp.map(Number).reduce((a,b)=>a+b,0)/sp.length);
-      return {t:Date.parse(p.startTime),dir:CARD16[p.windDirection]??0,spd:s,gust:Math.max(...sp.map(Number)),tempF:p.temperature,pop:p.probabilityOfPrecipitation?.value??0,sky:p.shortForecast,presHpa:null,src:'nws'}}).filter(h=>!isNaN(h.t));
-    if(hours.length){c.fc={at:Date.now(),updated:Date.parse(j.properties.updateTime||j.properties.generatedAt)||Date.now(),hours,lat:c.lat,office:pt.properties.gridId};save();render()}
-  }catch(e){c.fcErr=Date.now()}finally{_fcBusy=false}
+    let hours=[],src='',updated=Date.now(),office='';
+    const om=o.status==='fulfilled'?o.value:[];
+    if(n.status==='fulfilled'&&n.value.hours.length){
+      const byT={};om.forEach(x=>byT[x.t]=x);
+      hours=n.value.hours.map(h=>{const m=byT[h.t];return m?{...h,gust:Math.max(h.gust,m.gust),presHpa:m.presHpa}:h});
+      src='nws';updated=n.value.updated;office=n.value.office;
+    }else if(om.length){hours=om;src='om'}
+    if(!hours.length)throw Error((n.reason&&n.reason.message)||(o.reason&&o.reason.message)||'no data');
+    c.fc={at:Date.now(),updated,hours,lat:c.lat,office,src};c.fcErr=null;
+  }catch(e){c.fcErr={at:Date.now(),msg:String(e.message||e)}}
+  finally{_fcBusy=false;UI.fcBusy=false;save();render()}
 }
-const wxFor=c=>c.demo&&UI.wx.mode==='demo'?{mode:'demo'}:(!c.demo&&c.fc&&UI.wx.mode!=='manual')?{mode:'live'}:{...UI.wx,mode:'manual'};
-function wxChip(c){const m=wxFor(c).mode;return m==='demo'?prov('fcst'):m==='live'?prov('comp',`NWS forecast · ${fAgo(c.fc.updated||c.fc.at)}`):prov('manual')}
+const wxAuto=c=>!c.wxManual;
+const wxFor=c=>!wxAuto(c)?{...UI.wx,mode:'manual'}:c.demo?{mode:'demo'}:c.fc?{mode:'live'}:{mode:'none'};
+const fcName=c=>c.fc&&c.fc.src==='om'?'Open-Meteo':'National Weather Service';
+function wxChip(c){const m=wxFor(c).mode;
+  if(m==='demo')return prov('fcst');if(m==='manual')return prov('manual');
+  if(m==='live')return prov('comp',`${c.fc.src==='om'?'Open-Meteo':'NWS'} forecast · ${fAgo(c.fc.updated||c.fc.at)}`);
+  return UI.fcBusy||!c.fcErr?prov('off','Getting forecast…'):`<button class="chipbtn" data-act="fcRetry">${SI.warn} Forecast unavailable · Retry</button>`}
+/* Wind source control used on Pick and Home: Auto (forecast) or Manual. */
+function wxControl(c){const auto=wxAuto(c);
+  const st=c.demo?'Sample forecast for the demo camp':c.fc?`${fcName(c)} · updated ${fAgo(c.fc.updated||c.fc.at)}`:UI.fcBusy||!c.fcErr?'Getting the forecast…':'Couldn’t reach the weather service';
+  return `<label>Wind</label><div class="seg" role="group" aria-label="Wind source"><button data-act="wxMode" data-m="auto" aria-pressed="${auto}">Auto</button><button data-act="wxMode" data-m="manual" aria-pressed="${!auto}">Manual</button></div>
+   ${auto?`<p class="sm ${c.fcErr&&!c.fc&&!c.demo?'':'mut'}" style="margin-top:6px">${esc(st)}${!c.demo?` · <button class="linkbtn" data-act="fcRetry">${c.fc?'Refresh':'Retry'}</button>`:''}${c.fcErr&&!c.fc&&!c.demo?' · or switch to Manual':''}</p>`:''}`;
+}
 
 /* ---------- first-run setup ---------- */
 function setupState(c){
   return [{k:'property',done:hasGeo(c),t:'Put your property on the map',d:'Import your Google Earth file — stands, property line, trails.'},
-    {k:'winds',done:c.stands.length>0&&!c.stands.some(s=>s.needsWind)&&c.stands.some(s=>DIRS.some(d=>s.wind[d])),t:'Rate your stands',d:'Tier (S to F) and the winds each stand is good on — paste a list, all at once.'},
+    {k:'winds',done:c.stands.length>0&&!c.stands.some(s=>s.needsWind)&&c.stands.some(s=>DIRS.some(d=>s.wind[d])),t:'Grade your stands',d:'A letter, S to F, for every wind — upload a photo of your chart.'},
     {k:'cameras',done:c.cameras.length>0||(!!TACSYNC&&STORE.tacCamp===c.id),t:'Add your cameras',d:'Tactacam photos and camera health.'},
     {k:'invite',done:c.members.length>1||(c.invites||[]).length>0,t:'Invite your camp',d:'Send a text link to everyone who hunts with you.'}];
 }
@@ -1396,10 +1414,10 @@ function vSetup(){
     <p class="mut" style="margin:8px 0 14px">Your stands are already in Google Earth, so we'll bring them straight in — no typing coordinates.</p>
     <ol class="steps big"><li>On a computer, open <b>earth.google.com</b> and find your camp's project.</li><li>Click the <b>⋮</b> next to the project → <b>Export as KML file</b>.</li><li>Tap the button below and pick that file.</li></ol>
     <button class="btn big cu" data-act="importMap">${I.map}Choose my Google Earth file</button>`;
-  else if(step==='winds')body=`<h2>Rate your stands</h2>
-    <p class="mut" style="margin:8px 0 14px">Give each stand a tier and the winds it hunts well on. If you already have a list — a note, a spreadsheet, a PDF — paste or upload it and BuckBase sorts it out.</p>
-    <div class="example">Big Oak — S — box blind — NW, N<br>Pipeline — B — ladder — faces NE<br>Creek Bottom — A — W, NW, not E</div>
-    <button class="btn big cu" data-act="bulkStands" style="margin-top:14px">${I.edit}Paste or upload my list</button>
+  else if(step==='winds')body=`<h2>Grade your stands</h2>
+    <p class="mut" style="margin:8px 0 14px">Every stand gets a letter, S to F, for each wind. Got a chart on paper or in a PDF? Take a picture and upload it — we'll fill in every stand and you check our work.</p>
+    <div class="gkey" style="justify-content:flex-start"><span><b>5</b>S</span><span><b>4✓</b>A</span><span><b>4</b>B</span><span><b>3</b>C</span><span><b>2</b>D</span><span><b>1</b>F</span></div>
+    <button class="btn big cu" data-act="bulkStands" style="margin-top:14px">${I.photo}Upload my stand chart</button>
     <p class="hint" style="margin-top:10px">${c.stands.length} stand${c.stands.length===1?'':'s'} in this camp${c.stands.filter(s=>s.needsWind).length?` · ${c.stands.filter(s=>s.needsWind).length} still need winds`:''}.</p>`;
   else if(step==='cameras')body=`<h2>Your cameras</h2>
     <p class="mut" style="margin:8px 0 14px">${TACSYNC?`Tactacam is syncing — ${TACSYNC.cameras.length} cameras found.`:'Add your Tactacam cameras by name and which stand each one watches. Automatic photo sync gets switched on by whoever runs your BuckBase site.'}</p>
@@ -1407,7 +1425,7 @@ function vSetup(){
     ${c.cameras.length?`<div class="list" style="margin-top:12px">${c.cameras.map(k=>`<div class="li"><b class="grow">${esc(k.name)}</b><span class="sm mut">${esc(standById(c,k.standId)?.name||'')}</span></div>`).join('')}</div>`:''}`;
   else if(step==='invite')body=`<h2>Invite your camp</h2>
     <p class="mut" style="margin:8px 0 14px">Send a link by text. They tap it, type their name, and they're in — you can put them in their family as you go.</p>
-    <button class="btn big cu" data-act="invite">${I.chat}Invite by text</button>`;
+    <button class="btn big cu" data-act="invite">${I.chat}Invite someone</button>`;
   else body=`<h2>You're set up</h2><p class="mut" style="margin:8px 0 14px">Head home to pick a stand.</p><a class="btn big cu" href="#home" data-act="setupFinish">Go to ${esc(c.name)}</a>`;
   const idx=st.findIndex(x=>x.k===step);
   return shell('setup',`<div class="setup"><p class="eyebrow-s">Setting up ${esc(c.name)}</p>${dots}<section class="card setcard">${body}</section>
@@ -1424,10 +1442,11 @@ function homeSetup(c){
 const DWORDS={north:'N',northeast:'NE',east:'E',southeast:'SE',south:'S',southwest:'SW',west:'W',northwest:'NW'};
 const STYPES=['Box blind','Ladder stand','Tree stand','Lock-on','Ground blind','Tripod','Other'];
 function guessType(s){s=s.toLowerCase();return /box/.test(s)?'Box blind':/ladder/.test(s)?'Ladder stand':/lock|hang/.test(s)?'Lock-on':/ground|pop.?up/.test(s)?'Ground blind':/tripod|tower/.test(s)?'Tripod':/tree|climb/.test(s)?'Tree stand':''}
+/* Freeform "good on NW, N" / "faces NE" → letter grades (0–5). Named winds get A, neighbours B, then C, D; "not/avoid" → F. */
 function windsFrom(list,mode){
-  const w=Object.fromEntries(DIRS.map(d=>[d,0]));
-  if(mode==='faces'){const f=list.good[0];if(f){const i=DIRS.indexOf(f);DIRS.forEach((d,j)=>{const k=Math.min((j-i+8)%8,(i-j+8)%8);w[d]=k===0?3:k===1?2:k===2?1:0})}}
-  else{for(const d of list.good){const i=DIRS.indexOf(d);w[d]=3;for(const o of[-1,1]){const n=DIRS[(i+o+8)%8];w[n]=Math.max(w[n],2)}for(const o of[-2,2]){const n=DIRS[(i+o+8)%8];w[n]=Math.max(w[n],1)}}}
+  const w=Object.fromEntries(DIRS.map(d=>[d,1]));
+  if(mode==='faces'){const f=list.good[0];if(f){const i=DIRS.indexOf(f);DIRS.forEach((d,j)=>{const k=Math.min((j-i+8)%8,(i-j+8)%8);w[d]=[4,3,2,1,0][k]})}}
+  else{for(const d of list.good){const i=DIRS.indexOf(d);w[d]=4;for(const o of[-1,1]){const n=DIRS[(i+o+8)%8];w[n]=Math.max(w[n],3)}for(const o of[-2,2]){const n=DIRS[(i+o+8)%8];w[n]=Math.max(w[n],2)}}}
   for(const d of list.bad)w[d]=0;return w;
 }
 function parseStandLine(line,opt){
@@ -1457,44 +1476,145 @@ function loadPdfJs(){if(window.pdfjsLib)return Promise.resolve();if(PDFP)return 
   PDFP=add('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js').then(()=>add('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'));return PDFP}
 async function pdfText(file){await loadPdfJs();const doc=await pdfjsLib.getDocument({data:await file.arrayBuffer(),disableWorker:true}).promise;let out='';
   for(let i=1;i<=doc.numPages;i++){const pg=await doc.getPage(i);const tc=await pg.getTextContent();let lastY=null;for(const it of tc.items){const y=Math.round(it.transform[5]);if(lastY!==null&&Math.abs(y-lastY)>3)out+='\n';else if(lastY!==null)out+=' ';out+=it.str;lastY=y}out+='\n'}return out}
+/* ============ STAND CHART IMPORT: photo / PDF / pasted rows → review → save ============
+   Chart numbers: 5 = S · 4✓ = A · 4 = B · 3 = C · 2 = D · 1 = F */
 let BULK=null;
-function bulkDialog(c){
-  openDialog('Rate your stands — all at once',`
-   <p class="mut" style="margin-top:12px">One stand per line. Put the name first, then anything you know: tier, stand type, winds. Write it however you normally would.</p>
-   <div class="example">Big Oak — S — box blind — NW, N<br>Pipeline — B — ladder — faces NE<br>Creek Bottom 2 west northwest not east<br>Hilltop, 1, tree stand, SW</div>
-   <label for="bk">Your list</label><textarea id="bk" rows="8" placeholder="Paste your stands here">${esc(BULK?.text||'')}</textarea>
-   <label for="bkf">Or upload a file</label><input id="bkf" type="file" accept=".txt,.csv,.pdf,text/plain,text/csv,application/pdf">
-   <label>If your list uses numbers (1–5)</label><div class="seg" role="group"><button type="button" data-act="bkOpt" data-k="oneBest" data-v="1" aria-pressed="${BULK?.oneBest!==false}">1 is the best</button><button type="button" data-act="bkOpt" data-k="oneBest" data-v="0" aria-pressed="${BULK?.oneBest===false}">5 is the best</button></div>
-   <label>The directions in your list are</label><div class="seg" role="group"><button type="button" data-act="bkOpt" data-k="mode" data-v="winds" aria-pressed="${(BULK?.mode||'winds')==='winds'}">Winds that work</button><button type="button" data-act="bkOpt" data-k="mode" data-v="faces" aria-pressed="${BULK?.mode==='faces'}">Way the stand faces</button></div>
-   <p class="hint">"Faces NE" means you're looking northeast, so a wind from the northeast (in your face) is best and a wind from behind is worst.</p>
-   <p class="hint">Have it on paper or in a photo? Type it in above, or send the photo to Claude in chat to type it up for you.</p>`,
-   {submit:'Read my list',onSubmit:()=>{
-     const f=$('#bkf').files[0];BULK={...(BULK||{}),text:$('#bk').value};
-     (async()=>{try{let text=BULK.text;if(f){text=f.name.toLowerCase().endsWith('.pdf')?await pdfText(f):await f.text();BULK.text=text}
-       const opt={oneBest:BULK.oneBest!==false,mode:BULK.mode||'winds'};
-       const lines=text.split(/\r?\n/).map(l=>l.trim()).filter(l=>l&&!/^(stand|name)\b.*\b(tier|wind|rating)/i.test(l));
-       const rows=lines.map(l=>parseStandLine(l.replace(/,(?=\S)/g,', '),opt)).filter(Boolean).filter(r=>r.tier||r.good.length||r.type||r.bad.length);
-       if(!rows.length)throw Error('Couldn\'t find any stands with a tier, type or wind in that. Check the example above.');
-       rows.forEach(r=>{const m=matchStand(c,r.name);r.match=m?m.id:'new'});BULK.rows=rows;dlg.close();bulkPreview(c)}
-       catch(e){openDialog('Couldn\'t read that',`<p style="margin-top:12px">${esc(e.message||'That file could not be read.')}</p>`)}})();return false}});
+const CHECK_RE=/[✓✔√☑✅]|\*|\+|\bc\b|chk|check/i;
+function cellGrade(x){
+  const s=String(x??'').trim();if(!s)return null;
+  if(/^[SABCDF]$/i.test(s))return gradeVal(s);
+  const m=s.match(/[1-5]/);if(!m)return null;const n=+m[0];const chk=CHECK_RE.test(s.replace(m[0],''));
+  return n===5?5:n===4?(chk?4:3):n===3?2:n===2?1:0;
 }
+const CELL_TOK=/^([1-5](?:[✓✔√☑✅*+]|c|chk|check)?|[✓✔√☑✅]|[SABCDF])$/i;
+/* "Bear Cub 3 4✓ 3 2 1 1 1 1" or "Bear Cub,3,4*,3,2,1,1,1,1" → {name, cells} */
+function parseGridLine(line,n=8){
+  const t=line.replace(/[✓✔√☑✅]/g,m=>' '+m+' ').replace(/(\d)\s+([✓✔√☑✅])/g,'$1$2').split(/[\s,;|\t]+/).filter(Boolean);
+  const cells=[];let i=t.length-1;
+  for(;i>=0;i--){const k=t[i];if(!CELL_TOK.test(k))break;if(/^[✓✔√☑✅]$/.test(k)){if(i>0&&/^[1-5]$/.test(t[i-1])){t[i-1]+='✓'}continue}
+    if(/^[SABCDF]$/i.test(k)&&cells.length>=n)break;cells.unshift(k)}
+  if(cells.length<6)return null;
+  let name=t.slice(0,i+1);while(cells.length>n)name.push(cells.shift());
+  name=name.join(' ').replace(/[-–—:.\s]+$/,'').replace(/^\d+[.)]\s*/,'').trim();
+  return name?{name,cells}:null;
+}
+const NSTOP=/\b(the|a|an|of|stand|blind|box|ladder|tree|lock-?on|ground)\b/g;
+const ntoks=n=>String(n).toLowerCase().replace(/[’']/g,'').replace(/[^a-z0-9]+/g,' ').replace(NSTOP,' ').split(' ').filter(Boolean);
+function nameScore(a,b){const A=ntoks(a),B=ntoks(b);if(!A.length||!B.length)return 0;if(A.join(' ')===B.join(' '))return 1.01;
+  const sb=new Set(B);const common=A.filter(x=>sb.has(x)).length;if(!common)return 0;return common/Math.max(A.length,B.length)+(common/Math.min(A.length,B.length))*.25}
+/* Match chart rows to map stands. Exact names first; a single clear look-alike is matched (flagged);
+   when several look-alikes compete (3 "Break in the Fence" on the map, 2 in the chart), ask. */
+function matchRows(c,rows){
+  const claimed=new Set();
+  rows.forEach(r=>{r.cand=[];r.ask=false;r.loose=false;const ex=c.stands.find(s=>nameScore(r.name,s.name)>1);if(ex&&!claimed.has(ex.id)){r.match=ex.id;claimed.add(ex.id)}else r.match=null});
+  rows.filter(r=>!r.match).forEach(r=>{r.cand=c.stands.filter(s=>!claimed.has(s.id)).map(s=>[s.id,nameScore(r.name,s.name)]).filter(x=>x[1]>=.5).sort((a,b)=>b[1]-a[1]).map(x=>x[0])});
+  const open=rows.filter(r=>!r.match);
+  open.forEach(r=>{
+    if(!r.cand.length){r.match='new';return}
+    const rivals=open.filter(o=>o!==r&&o.cand.some(id=>r.cand.includes(id)));
+    if(r.cand.length===1&&!rivals.length){r.match=r.cand[0];r.loose=true}
+    else{r.ask=true;r.match=''}
+  });
+}
+function rowWind(r,cols){const w=Object.fromEntries(DIRS.map(d=>[d,0]));if(!r.g)return null;r.g.forEach((v,i)=>{const d=r.dirOrder?DIRS[i]:cols[i];if(d&&v!=null)w[d]=v});return w}
+function bestWorst(w){if(!w)return '';const best=DIRS.filter(d=>w[d]>=4),ok=DIRS.filter(d=>w[d]===3),bad=DIRS.filter(d=>w[d]===0);
+  return `${best.length?`Best <b>${best.join(', ')}</b>`:ok.length?`Good <b>${ok.join(', ')}</b>`:'No good winds'}${bad.length?` · worst <b>${bad.join(', ')}</b>`:''}`}
+
+function bulkDialog(c){
+  openDialog('Grade your stands',`
+   <p class="mut" style="margin-top:12px">Upload a picture of your stand chart and we'll fill in every stand's wind grades. You'll check our work before anything is saved.</p>
+   <label class="dropzone" for="bkf">${I.photo}<b>Upload a photo or PDF</b><span class="sm mut">One row per stand, one column per wind</span><span class="sm" id="bkfn"></span><input id="bkf" type="file" accept="image/*,application/pdf,.pdf,.txt,.csv"></label>
+   <div class="gkey" aria-label="How chart numbers become grades"><span><b>5</b>S</span><span><b>4✓</b>A</span><span><b>4</b>B</span><span><b>3</b>C</span><span><b>2</b>D</span><span><b>1</b>F</span></div>
+   <div class="ordiv"><span>or type it</span></div>
+   <label for="bk">One stand per line</label><textarea id="bk" rows="6" placeholder="Bear Cub 3 4✓ 3 2 1 1 1 1&#10;Big Oak — S — box blind — good on NW, N">${esc(BULK?.text||'')}</textarea>
+   <p class="hint">Numbers go in wind order N, NE, E, SE, S, SW, W, NW (you can change the order on the next screen). Type ✓ or * after a 4 for "really good".</p>
+   <details class="more"><summary>If you write directions instead of numbers</summary>
+   <div class="seg" role="group" style="margin-top:8px"><button type="button" data-act="bkOpt" data-k="mode" data-v="winds" aria-pressed="${(BULK?.mode||'winds')==='winds'}">Winds that work</button><button type="button" data-act="bkOpt" data-k="mode" data-v="faces" aria-pressed="${BULK?.mode==='faces'}">Way the stand faces</button></div>
+   <p class="hint">"Faces NE" means you look northeast, so a NE wind (in your face) grades best and a wind from behind grades F.</p></details>`,
+   {submit:'Read it',onSubmit:()=>{
+     const f=$('#bkf').files[0];BULK={mode:BULK?.mode||'winds',text:$('#bk').value};
+     if(!f&&!BULK.text.trim())throw Error('Upload a photo or PDF, or type at least one stand.');
+     readChart(c,f);return false}});
+  const fi=$('#bkf');fi.onchange=()=>{const f=fi.files[0];$('#bkfn').textContent=f?'✓ '+f.name:''};
+}
+function readingDialog(msg){openDialog('Reading your chart',`<div class="scanbox" aria-hidden="true"><i></i></div><p style="margin-top:14px;text-align:center" role="status">${esc(msg)}</p>`)}
+async function readChart(c,file){
+  try{
+    let rows=[],headers=[],src='text';
+    if(file){
+      const pdf=/\.pdf$/i.test(file.name)||file.type==='application/pdf';
+      const textFile=/\.(txt|csv)$/i.test(file.name)||/^text\//.test(file.type);
+      if(textFile)BULK.text=(BULK.text?BULK.text+'\n':'')+await file.text();
+      else{
+        let txt='';if(pdf){readingDialog('Opening the PDF…');txt=await pdfText(file)}
+        const gridLines=txt.split(/\n/).map(l=>parseGridLine(l)).filter(Boolean);
+        if(gridLines.length>=2){BULK.text=(BULK.text?BULK.text+'\n':'')+txt}
+        else{
+          readingDialog('Reading the picture — this takes about 20 seconds…');
+          const imgs=pdf?await pdfImages(file):[await imageDataURL(file)];
+          for(const im of imgs){const j=await aiReadChart(im);rows.push(...j.rows.map(r=>({name:r.name,cells:r.cells,raw:[r.name,...r.cells].join(' ')})));if(j.headers&&j.headers.length)headers=j.headers}
+          src='photo';
+        }
+      }
+    }
+    // typed / text-PDF lines
+    for(const l of (BULK.text||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean)){
+      if(/^(stand|name)\b/i.test(l)&&!/\d/.test(l)){const h=l.split(/[\s,;|\t]+/).map(x=>DWORDS[x.toLowerCase()]||x.toUpperCase()).filter(x=>DIRS.includes(x));if(h.length>=6)headers=h;continue}
+      const g=parseGridLine(l);if(g){rows.push({...g,raw:l});continue}
+      const f=parseStandLine(l.replace(/,(?=\S)/g,', '),{oneBest:false,mode:BULK.mode});
+      if(f&&(f.tier||f.good.length||f.type||f.bad.length))rows.push({name:f.name,tier:f.tier,type:f.type,g:(f.good.length||f.bad.length)?DIRS.map(d=>windsFrom(f,f.mode)[d]):null,dirOrder:true,raw:l});
+    }
+    if(!rows.length)throw Error(file?'We couldn’t find any stand rows in that file. Try a straighter, well-lit photo, or type the rows in.':'Couldn’t find any stands in that. Check the examples.');
+    rows.forEach(r=>{if(r.cells&&!r.g)r.g=r.cells.slice(0,8).map(cellGrade)});
+    const hd=headers.map(h=>DWORDS[String(h).toLowerCase()]||String(h).toUpperCase()).filter(h=>DIRS.includes(h));
+    BULK.cols=hd.length===8&&new Set(hd).size===8?hd:[...DIRS];BULK.hadHeaders=hd.length===8;BULK.src=src;
+    matchRows(c,rows);BULK.rows=rows;bulkPreview(c);
+  }catch(e){openDialog('Couldn’t read that',`<p style="margin-top:12px">${esc(e.message||'That file could not be read.')}</p><div class="row" style="margin-top:14px"><button class="btn cu" type="button" data-act="bulkStands">Try again</button></div>`)}
+}
+async function aiReadChart(dataUrl){
+  let res;try{res=await fetch('/api/read-stands',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:dataUrl})})}catch(e){throw Error('No connection — photo reading needs internet. You can type the rows in instead.')}
+  if(res.status===404||res.status===405||res.status===501)throw Error('Photo reading isn’t switched on for this copy of BuckBase yet. Type the rows in instead — it takes a couple of minutes.');
+  const j=await res.json().catch(()=>({}));if(!res.ok)throw Error(j.error||'The reader had a problem. Try again.');return j;
+}
+function imageDataURL(file,max=1800){return new Promise((ok,bad)=>{const u=URL.createObjectURL(file);const im=new Image();im.onload=()=>{const k=Math.min(1,max/Math.max(im.width,im.height));const cv=document.createElement('canvas');cv.width=Math.round(im.width*k);cv.height=Math.round(im.height*k);const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);g.drawImage(im,0,0,cv.width,cv.height);URL.revokeObjectURL(u);ok(cv.toDataURL('image/jpeg',.88))};im.onerror=()=>bad(Error('That picture couldn’t be opened. Try a JPEG or PNG.'));im.src=u})}
+async function pdfImages(file,max=1800){await loadPdfJs();const doc=await pdfjsLib.getDocument({data:await file.arrayBuffer(),disableWorker:true}).promise;const out=[];
+  for(let i=1;i<=Math.min(doc.numPages,3);i++){const pg=await doc.getPage(i);const v0=pg.getViewport({scale:1});const k=max/Math.max(v0.width,v0.height);const v=pg.getViewport({scale:k});
+    const cv=document.createElement('canvas');cv.width=Math.round(v.width);cv.height=Math.round(v.height);const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);await pg.render({canvasContext:g,viewport:v}).promise;out.push(cv.toDataURL('image/jpeg',.88))}
+  return out}
+
 function bulkPreview(c){
-  const rows=BULK.rows;const nNew=rows.filter(r=>r.match==='new').length;
-  openDialog(`Check ${rows.length} stand${rows.length===1?'':'s'}`,`
-   <p class="mut" style="margin-top:12px">${rows.length-nNew} matched to stands you have${nNew?`, ${nNew} new (they'll need a spot on the map)`:''}. Fix anything that's off.</p>
-   ${rows.map((r,i)=>{const w=windsFrom(r,r.mode);return `<div class="bkrow"><div class="row sp nw"><b>${esc(r.name)}</b>${miniRose({wind:w},44)}</div>
-     <div class="sm mut">“${esc(r.raw)}”</div>
-     <div class="f3" style="margin-top:6px"><div><select data-bk="${i}" data-k="match" aria-label="Which stand">${[['new','➕ New stand'],...c.stands.map(s=>[s.id,s.name])].map(([v,t])=>`<option value="${esc(v)}" ${r.match===v?'selected':''}>${esc(t)}</option>`).join('')}</select></div>
-      <div><select data-bk="${i}" data-k="tier" aria-label="Tier"><option value="">Tier —</option>${TIERS.map(t=>`<option ${r.tier===t?'selected':''}>${t}</option>`).join('')}</select></div>
-      <div><select data-bk="${i}" data-k="type" aria-label="Stand type"><option value="">Type —</option>${STYPES.map(t=>`<option ${r.type===t?'selected':''}>${t}</option>`).join('')}</select></div></div>
-     <div class="sm" style="margin-top:4px">${r.good.length?`${r.mode==='faces'?'Faces':'Good on'} <b>${r.good.join(', ')}</b>`:'<span class="mut">No winds found</span>'}${r.bad.length?` · avoid <b>${r.bad.join(', ')}</b>`:''}</div></div>`}).join('')}`,
-   {submit:`Save ${rows.length} stand${rows.length===1?'':'s'}`,onSubmit:()=>{
+  const rows=BULK.rows,cols=BULK.cols;const ask=rows.filter(r=>r.ask);const grid=rows.some(r=>!r.dirOrder&&r.g);
+  const used=new Set(rows.map(r=>r.match).filter(m=>m&&m!=='new'&&m!=='skip'));
+  const missing=c.stands.filter(s=>!used.has(s.id));
+  const nm=id=>esc(standById(c,id)?.name||'');
+  const opts=(r)=>{const head=[['','Pick one…'],...r.cand.map(id=>[id,standById(c,id).name+(used.has(id)&&r.match!==id?' (taken)':'')])];const rest=c.stands.filter(s=>!r.cand.includes(s.id)).sort((a,b)=>a.name.localeCompare(b.name)).map(s=>[s.id,s.name]);
+    return [...(r.ask?head:[]),['new','➕ New stand'],['skip','Skip this row'],...(r.ask?[]:r.cand.map(id=>[id,standById(c,id).name])),...rest].filter((o,i,a)=>a.findIndex(x=>x[0]===o[0])===i)};
+  const msel=(r,i)=>`<select data-bk="${i}" data-k="match" aria-label="Which stand is ${esc(r.name)}" class="${r.ask&&!r.match?'needpick':''}">${opts(r).map(([v,t])=>`<option value="${esc(v)}" ${r.match===v?'selected':''}>${esc(t)}</option>`).join('')}</select>`;
+  const gsel=(r,i,k)=>{const v=r.g[k];return `<select class="gsel wg${v??0}" data-bkg="${i}" data-gk="${k}" aria-label="${esc(r.name)} ${r.dirOrder?DIRS[k]:cols[k]} grade">${[5,4,3,2,1,0].map(x=>`<option value="${x}" ${v===x?'selected':''}>${GRADES[x]}</option>`).join('')}</select>`};
+  const rowCard=(r,i)=>{const w=rowWind(r,cols);return `<div class="bkrow ${r.ask?'askrow':''}" id="bkr${i}"><div class="row sp nw"><b>${esc(r.name)}</b>${w?miniRose({wind:w},40):''}</div>
+     <div class="f2" style="margin-top:6px"><div>${msel(r,i)}</div><div><select data-bk="${i}" data-k="tier" aria-label="Overall grade"><option value="">Overall grade — keep</option>${TIERS.map(t=>`<option ${r.tier===t?'selected':''}>${t}</option>`).join('')}</select></div></div>
+     ${r.loose&&r.match&&standById(c,r.match)?`<p class="sm mut" style="margin-top:4px">Matched to “${nm(r.match)}” by a similar name — change it if that's wrong.</p>`:''}
+     ${r.g?`<div class="glist" style="margin-top:8px">${r.g.slice(0,8).map((v,k)=>`<div><small>${r.dirOrder?DIRS[k]:cols[k]}</small>${gsel(r,i,k)}</div>`).join('')}</div><p class="sm" style="margin-top:4px">${bestWorst(w)}</p>`:'<p class="sm mut">No winds in this row — grades stay as they are.</p>'}
+     <div class="sm mut">Read as: “${esc(r.raw)}”</div></div>`};
+  openDialog(`Check our work · ${rows.length} stand${rows.length===1?'':'s'}`,`
+   <p class="mut" style="margin-top:12px">${BULK.src==='photo'?'Here’s what we read from your picture. ':''}Compare it with your chart, fix anything that's off, then save.</p>
+   ${ask.length?`<div class="askbox"><h3>${SI.warn} Which stand is which?</h3><p class="sm">These names match more than one stand on your map. Pick the right one for each.</p>
+     ${ask.map(r=>{const i=rows.indexOf(r);return `<div class="askline"><b>${esc(r.name)}</b>${msel(r,i)}</div>`}).join('')}
+     ${(()=>{const all=[...new Set(ask.flatMap(r=>r.cand))];const others=all.filter(id=>!used.has(id));const done=ask.every(r=>r.match);
+       return done?(others.length?`<p class="sm" style="margin-top:8px">Not in this chart: ${others.map(nm).join(', ')} — ${others.length===1?'it keeps its':'they keep their'} current grades.</p>`:''):`<p class="sm mut" style="margin-top:8px">On your map: ${all.map(nm).join(', ')}.</p>`})()}</div>`:''}
+   ${grid?`<label>Columns in your chart${BULK.hadHeaders?'':' (your chart had no headings — we assumed N first, going clockwise)'}</label><div class="glist colmap">${cols.map((d,k)=>`<div><small>Col ${k+1}</small><select data-bkcol="${k}" aria-label="Column ${k+1} direction">${DIRS.map(x=>`<option ${x===d?'selected':''}>${x}</option>`).join('')}</select></div>`).join('')}</div>`:''}
+   ${rows.map(rowCard).join('')}
+   ${missing.length?`<details class="more"><summary>${missing.length} stand${missing.length===1?'':'s'} on your map aren't in this chart</summary><p class="sm">${missing.map(s=>esc(s.name)).join(', ')}. They keep their current grades.</p></details>`:''}`,
+   {submit:`Save ${rows.filter(r=>r.match!=='skip').length} stands`,onSubmit:()=>{
+     const pick=rows.find(r=>!r.match);if(pick){$('#bkr'+rows.indexOf(pick))?.scrollIntoView({block:'center'});throw Error(`Pick which stand “${pick.name}” is (or choose Skip).`)}
+     const seen={};for(const r of rows){if(r.match==='new'||r.match==='skip')continue;if(seen[r.match])throw Error(`“${r.name}” and “${seen[r.match]}” both point at ${standById(c,r.match).name}. Change one of them.`);seen[r.match]=r.name}
+     if(new Set(cols).size!==8)throw Error('Two columns are set to the same direction. Check the column headings.');
      let up=0,add=0;
-     for(const r of rows){const w=r.good.length||r.bad.length?windsFrom(r,r.mode):null;
+     for(const r of rows){if(r.match==='skip')continue;const w=rowWind(r,cols);
        let s=r.match!=='new'&&standById(c,r.match);
        if(!s){s={id:newId('s'),name:r.name,tier:'Unrated',type:'Box blind',wind:Object.fromEntries(DIRS.map(d=>[d,0])),travel:0,crossing:false,route:'',coords:'',link:'',feederId:null,cameraId:null,plotId:null,notes:'',condition:'Good',x:500,y:320,src:'user'};c.stands.push(s);add++}else up++;
        if(r.tier)s.tier=r.tier;if(r.type)s.type=r.type;if(w){s.wind=w;s.needsWind=false}s.edited=true}
-     BULK=null;toast(`${up} updated${add?`, ${add} added`:''}`);setTimeout(()=>burst(),150);
+     BULK=null;syncStandXY(c);toast(`${up} stand${up===1?'':'s'} graded${add?`, ${add} added — place ${add===1?'it':'them'} on the map`:''}`);setTimeout(()=>burst(),150);
    }});
 }
 
@@ -1532,22 +1652,83 @@ function vCalMonth(){
 }
 
 /* ---------- camp settings (replaces "Camp management") ---------- */
+const APP_VERSION='0.13';
+const SITE={contact:''}; // site owner's email for the Contact page — set this once you have one
 function vSettings(){
   const c=camp();
-  return shell('settings',`${head('Settings','')}
+  const link=(h,ic,t,d)=>`<a class="li" href="#${h}">${ic}<div class="grow"><b>${t}</b><div class="sm mut">${d}</div></div><span class="chev">${I.chev}</span></a>`;
+  return shell('settings',`${head('Settings',esc(c.name))}
   <div class="grid2">
-   <div class="card"><h2>${esc(c.name)}</h2><dl class="kv" style="margin-top:8px"><dt>Town</dt><dd>${esc(c.place||'—')}</dd><dt>Game</dt><dd>${esc((c.species||[]).join(', '))}</dd></dl><button class="btn" data-act="editCamp" style="margin-top:10px">${I.edit}Edit camp</button>
-    ${!c.demo?`<a class="btn ghost" href="#setup" style="margin-top:10px">Setup walkthrough</a>`:''}</div>
-   <div class="card"><h2>Appearance</h2><div class="seg" role="group" aria-label="Theme" style="margin-top:10px">${['system','light','dark'].map(t=>`<button data-act="theme" data-t="${t}" aria-pressed="${STORE.prefs.theme===t}">${t==='system'?'Match phone':t[0].toUpperCase()+t.slice(1)}</button>`).join('')}</div></div>
-   <div class="card"><h2>Stand type and wind</h2><p class="sm mut" style="margin-top:6px">When on, a box blind gets a little credit on a marginal wind and a ground blind a little less. Shown on every pick.</p>
-    <label class="check"><input type="checkbox" data-act="typeWind" ${c.typeWind!==false?'checked':''}>Use stand type in wind scoring</label></div>
-   <div class="card"><div class="row sp"><h2>Members · ${c.members.length}</h2><a class="btn ghost" href="#families">Members & families</a></div><button class="btn cu" data-act="invite" style="margin-top:10px">${I.chat}Invite by text</button></div>
+   <div class="card"><h2>${esc(c.name)}</h2><dl class="kv" style="margin-top:8px"><dt>Town</dt><dd>${esc(c.place||'—')}</dd><dt>Game</dt><dd>${esc((c.species||[]).join(', '))}</dd></dl>
+    <div class="row" style="margin-top:10px"><button class="btn" data-act="editCamp">${I.edit}Edit camp</button>${!c.demo?`<a class="btn ghost" href="#setup">Setup walkthrough</a>`:''}</div></div>
+   <div class="card"><h2>Members · ${c.members.length}</h2><p class="sm mut" style="margin-top:6px">Send someone a link by text. They tap it and type their name.</p>
+    <div class="row" style="margin-top:10px"><button class="btn cu" data-act="invite">${I.chat}Invite someone</button><a class="btn ghost" href="#families">Members & families</a></div></div>
+   <div class="card"><h2>Wind</h2><p class="sm mut" style="margin-top:6px">Auto pulls the forecast for your camp from the National Weather Service (Open-Meteo as backup) and keeps it fresh, so it's ready when you wake up. Manual lets you type it in.</p>
+    <div class="seg" role="group" aria-label="Default wind source" style="margin-top:10px"><button data-act="wxMode" data-m="auto" aria-pressed="${!c.wxManual}">Auto</button><button data-act="wxMode" data-m="manual" aria-pressed="${!!c.wxManual}">Manual</button></div>
+    <p class="sm" style="margin-top:8px">${c.demo?'The sample camp uses a sample forecast.':c.fc?`${esc(fcName(c))} · updated ${esc(fAgo(c.fc.updated||c.fc.at))}`:'No forecast yet'}</p>
+    <label class="check"><input type="checkbox" data-act="typeWind" ${c.typeWind!==false?'checked':''}>Let stand type adjust the wind grade</label><p class="hint" style="margin-top:0">On a C or D wind, a box blind counts half a grade better and a ground blind half a grade worse.</p></div>
+   <div class="card"><h2>Appearance</h2><div class="seg" role="group" aria-label="Theme" style="margin-top:10px">${['system','light','dark'].map(t=>`<button data-act="theme" data-t="${t}" aria-pressed="${STORE.prefs.theme===t}">${t==='system'?'Match phone':t[0].toUpperCase()+t.slice(1)}</button>`).join('')}</div>
+    <label class="check"><input type="checkbox" data-act="calmMotion" ${STORE.prefs.calm?'checked':''}>Less motion</label></div>
    <div class="card"><h2>Equipment</h2><div class="list" style="margin-top:8px">${c.equipment.map(e=>`<div class="li"><div class="grow"><b>${esc(e.name)}</b><div class="sm mut">${esc(e.notes||'')}${e.due?' · due '+esc(fDay(e.due,c.tz)):''}</div></div>${stat(e.status==='Good'?'ok':'warn',e.status)}</div>`).join('')||'<div class="empty">None.</div>'}</div></div>
    <div class="card"><h2>Food plots</h2><div class="list" style="margin-top:8px">${c.plots.map(p=>`<div class="li"><div class="grow"><b>${esc(p.name)}</b><div class="sm mut">${p.acres} ac · ${esc(p.crop)}</div></div></div>`).join('')||'<div class="empty">None.</div>'}</div></div>
-   <div class="card"><h2>Your data</h2><div class="row" style="margin-top:10px"><button class="btn" data-act="copyJson">Copy all data</button>${c.demo?`<button class="btn danger" data-act="resetDemo">Reset sample camp</button>`:''}<a class="btn ghost" href="#sources">What's connected</a></div></div>
-   <div class="card"><h2>Account</h2><div class="row" style="margin-top:10px"><a class="btn" href="#camps">Switch camp</a><button class="btn ghost" data-act="signout">Sign out</button></div></div>
-  </div>`);
+  </div>
+  <section class="sec"><div class="sech"><h2>Help & info</h2></div><div class="list">
+   ${link('help',I.book,'Help','How BuckBase picks stands, grades and the forecast')}
+   ${link('about',I.stand,'About BuckBase','Version '+APP_VERSION+' · what it is and isn’t')}
+   ${link('privacy',I.lock,'Privacy','What’s stored, where, and what leaves your phone')}
+   ${link('contact',I.chat,'Contact & feedback','Report a problem or suggest something')}
+   ${link('sources',I.plug,'What’s connected','Weather, maps, cameras and their status')}</div></section>
+  <section class="sec"><div class="sech"><h2>Your data</h2></div><div class="card"><div class="row"><button class="btn" data-act="copyJson">Copy all data</button>${c.demo?`<button class="btn" data-act="resetDemo">Reset sample camp</button>`:''}<a class="btn" href="#camps">Switch camp</a><button class="btn ghost" data-act="signout">Sign out</button></div></div></section>
+  ${can(c,'admin')?`<section class="sec"><div class="danger-zone"><h2>Delete this camp</h2><p class="sm" style="margin-top:6px">Removes ${esc(c.name)} — stands, kills, photos, members and history — from this phone. This can't be undone.</p>
+   <button class="btn danger" data-act="delCamp" style="margin-top:10px">Delete ${esc(c.name)}…</button></div></section>`:''}`);
 }
+function delCampDialog(c){
+  const n={stands:c.stands.length,kills:allKills(c).length,members:c.members.length,photos:c.records.filter(r=>r.photo||r.photoId).length};
+  openDialog(`Delete ${c.name}?`,`
+   ${statusBox('bad','This is permanent',`Everything in ${c.name} is erased from this phone: ${n.stands} stands, ${n.kills} kills, ${n.members} members, the calendar, Wanted board and all history. There is no undo.`)}
+   <p class="sm" style="margin-top:12px">Want a copy first? <button type="button" class="linkbtn" data-act="copyJson">Copy all data</button> and paste it somewhere safe.</p>
+   <label for="delname">Type the camp name to confirm: <b>${esc(c.name)}</b></label><input id="delname" name="confirm" autocomplete="off" autocapitalize="off" spellcheck="false">`,
+   {submit:'Delete camp forever',danger:true,onSubmit:v=>{
+     if(String(v.confirm||'').trim().toLowerCase()!==c.name.trim().toLowerCase())throw Error('The name doesn’t match. Type it exactly as shown.');
+     for(const r of c.records)for(const k of['photo','photoId'])if(r[k])try{PhotoDB.del(r[k])}catch(e){}
+     STORE.camps=STORE.camps.filter(x=>x!==c);STORE.campId=STORE.camps[0]?.id||null;
+     toast(`${c.name} deleted`);location.hash='camps';
+   }});
+}
+function infoPage(route,title,body){return shell(route,`${head(title,'')}<article class="prose card">${body}</article>`)}
+function vAbout(){return infoPage('about','About BuckBase',`
+  <p><b>BuckBase</b> is a hunting camp's notebook: where the stands are, which ones suit today's wind, what the cameras saw, who killed what, and what needs doing before opening day.</p>
+  <h3>What it does</h3><ul><li>Ranks your stands for a hunt from their wind grades, overall grade, recent activity and rest.</li><li>Keeps the property map, feeders, calendar, kills, Wanted board and Hall of Fame in one place.</li><li>Pulls the wind forecast automatically for your camp's location.</li></ul>
+  <h3>What it doesn't do</h3><ul><li>It doesn't predict where deer are. The fit score ranks options; it isn't a chance of seeing deer.</li><li>Feeder levels are estimates from your fill dates, not sensor readings.</li><li>Forecasts can be wrong. Check the sky before you walk in.</li></ul>
+  <h3>Version</h3><p>BuckBase ${APP_VERSION}. Made for The Bluffs and camps like it. Weather from the National Weather Service and Open-Meteo; maps by Esri; stream lines from USGS.</p>`)}
+function vHelp(){const q=(t,a)=>`<details class="more"><summary>${t}</summary><div class="sm">${a}</div></details>`;return infoPage('help','Help',`
+  ${q('How are stands graded?','Every stand gets a letter for each of the 8 wind directions (where the wind blows <b>from</b>): S is the best, then A, B, C, D, and F means don’t hunt it on that wind. A stand also has one overall grade. Edit both from the stand’s page → Edit stand.')}
+  ${q('Can I grade all my stands at once?','Yes. Stands → All stands → <b>Grade stands</b>. Upload a photo or PDF of your chart (rows of stands, columns of winds, numbers 1–5) or type the rows. Chart numbers become letters: 5 = S, 4✓ = A, 4 = B, 3 = C, 2 = D, 1 = F. You’ll see everything on a “Check our work” screen before it’s saved, and if a name could be two stands on your map, BuckBase asks which.')}
+  ${q('Where does the wind come from?','Auto (the default) loads the National Weather Service hourly forecast for your camp spot, and Open-Meteo if the Weather Service is down. It refreshes every few minutes while the app is open. Switch to Manual on Pick my stand to type it in yourself.')}
+  ${q('What does “Forecast unavailable” mean?','Your phone couldn’t reach either weather service — usually no signal. Tap Retry, or switch to Manual.')}
+  ${q('How does Pick my stand rank stands?','Wind 50 points, overall grade 20, recent activity 20, rest 10. Stands someone else reserved or marked unsafe are listed separately. Tap “How the fit score works” on that page for the details.')}
+  ${q('How do I put my property on the map?','Property → Map → Import. Bring the KMZ/KML file from Google Earth; stands, trails and boundaries come in, and you can add, move or delete stands right on the map.')}
+  ${q('How do I invite my camp?','Settings → Invite someone. Type their name and tap Text it.')}
+  <p class="sm mut" style="margin-top:14px">Still stuck? <a href="#contact">Contact us</a>.</p>`)}
+function vPrivacy(){return infoPage('privacy','Privacy',`
+  <p class="sm mut">Plain-language summary of how this version of BuckBase handles your information.</p>
+  <h3>Stored on your phone</h3><p>Your camps, stands, kills, members and settings are saved in this browser (local storage). Photos are saved in this browser's photo store (IndexedDB). There is no BuckBase account server yet, so we don't receive or keep any of it. Clearing your browser data or using “Delete this camp” erases it.</p>
+  <h3>What leaves your phone</h3><ul>
+   <li><b>Weather:</b> your camp's coordinates go to the National Weather Service (api.weather.gov) and Open-Meteo to fetch the forecast.</li>
+   <li><b>Maps:</b> the map area you look at is requested from Esri's map and satellite tile servers; stream lines come from USGS.</li>
+   <li><b>Reading a stand chart:</b> when you upload a chart photo or scanned PDF, that image is sent to our site's reader on Cloudflare (Workers AI) to turn it into text. It isn't saved there.</li>
+   <li><b>Fonts and libraries</b> load from Google Fonts and cdnjs (Cloudflare), which see your IP address like any website.</li>
+   <li><b>Invite texts</b> are sent by your own Messages app — BuckBase doesn't send them.</li></ul>
+  <h3>Not collected</h3><p>No ads, no analytics, no tracking cookies, no selling of data.</p>
+  <h3>Camera photos</h3><p>If your camp turns on Tactacam sync, photos are fetched by your camp's own GitHub automation using credentials stored as GitHub secrets — never in the app. GPS details are stripped from published photos.</p>
+  <h3>Questions</h3><p><a href="#contact">Contact us</a>.</p>`)}
+function vContact(){const c=camp();return infoPage('contact','Contact & feedback',`
+  <p>Found something broken, or have an idea? Tell us. Include what you tapped and what you expected.</p>
+  <form id="contactform" data-act="contactSend"><label for="ct">What's it about?</label><select id="ct" name="topic"><option>Something isn't working</option><option>Idea or request</option><option>Question</option><option>Privacy</option></select>
+   <label for="cm">Message</label><textarea id="cm" name="msg" rows="6" required></textarea>
+   <label class="check"><input type="checkbox" name="diag" checked>Include app version and device type (no camp data)</label>
+   <div class="row" style="margin-top:12px"><button class="btn cu" type="submit">${I.chat}${SITE.contact?'Send email':'Copy message'}</button></div></form>
+  <p class="sm mut" style="margin-top:10px">${SITE.contact?`Opens your email app addressed to ${esc(SITE.contact)}.`:'Paste it into a text or email to whoever runs your camp’s BuckBase.'}</p>`)}
 
 /* ============ DIALOGS ============ */
 const dlg=$('#dlg');
@@ -1555,7 +1736,7 @@ function openDialog(title,body,{submit='Save',onSubmit,cancel='Cancel',danger,ex
   dlg.innerHTML=`<form method="dialog" id="df" novalidate><div class="dh"><h2>${esc(title)}</h2><button type="button" class="btn ghost" data-act="close" aria-label="Close">${I.close}</button></div>
   <div class="db">${body}<p class="hint" id="derr" role="alert" style="color:var(--bad)"></p>${extra}</div>
   ${onSubmit?`<div class="df"><button type="button" class="btn" data-act="close">${cancel}</button><button type="submit" class="btn ${danger?'danger':'cu'}">${submit}</button></div>`:''}</form>`;
-  dlg.showModal();
+  if(!dlg.open)dlg.showModal();
   const f=$('#df');f.onsubmit=e=>{e.preventDefault();if(!onSubmit)return;try{const v=Object.fromEntries(new FormData(f));f.querySelectorAll('input[type=checkbox]').forEach(cb=>{if(cb.name&&!cb.dataset.multi)v[cb.name]=cb.checked});
     f.querySelectorAll('[data-multi]').forEach(cb=>{(v[cb.name+'[]']=v[cb.name+'[]']||[]);if(cb.checked)v[cb.name+'[]'].push(cb.value)});
     if(onSubmit(v)!==false){save();dlg.close();render()}}catch(err){$('#derr').textContent=err.message}};
@@ -1611,7 +1792,7 @@ function checkinDetails(c,p,outcome){
      const b=+v.bucks||0,d=+v.does||0;const {hrs}=windowHours(c,p.ymd,p.session,wxFor(c));const ws=summarizeWind(hrs);
      const files=[...($('#i_photos')?.files||[])];const ids=files.map(()=>newId('ph'));
      const r={id:newId('r'),kind:'sit',standId:v.stand,hunter:c.me,t:atLocal(p.ymd,p.session==='AM'?'06:00':'15:30',c.tz),session:p.session,outcome,deer:b+d,bucks:b,does:d,other:v['oth[]']||[],times:v['tm[]']||[],
-       notes:v.notes||'',wx:ws?{dir:ws.dir,spd:ws.spd,src:c.demo&&UI.wx.mode==='demo'?'demo':'manual'}:null,src:'user'};
+       notes:v.notes||'',wx:ws?{dir:ws.dir,spd:ws.spd,src:wxFor(c).mode==='demo'?'demo':'manual'}:null,src:'user'};
      if(outcome==='Harvested')r.harvest={species:v.sex,pts:v.hpts?+v.hpts:null,lb:v.hlb?+v.hlb:null,spread:null,detail:'',photos:ids};
      c.records.unshift(r);if(!p.quick)p.done={outcome,standId:v.stand,at:now()};storePhotos(files,ids);if(outcome==='Harvested')setTimeout(()=>burst(),120);toast(outcome==='Harvested'?'Logged — it\'s on the Kills page':'Hunt logged');
    }});
@@ -1630,15 +1811,18 @@ function recordDialog(c,kind,standId){
      c.records.unshift(r);c.records.sort((a,b)=>b.t-a.t);toast('Record saved');
    }});
 }
+/* S–F per-wind picker: 8 rows of letter chips (radio inputs, so it works in any form). */
+function gradePicker(wind,pre='w_'){
+  return `<div class="gpick">${DIRS.map(d=>`<div class="gprow" role="radiogroup" aria-label="${d} wind grade"><b>${d}</b>${[...GRADES].reverse().map(g=>{const v=gradeVal(g);return `<label class="gchip g-${g}"><input type="radio" name="${pre}${d}" value="${v}" ${(wind[d]||0)===v?'checked':''}><span>${g}</span></label>`}).join('')}</div>`).join('')}</div>`;
+}
 function standDialog(c,s){
   const isNew=!s;s=s||{name:'',tier:'B',type:'Ladder',wind:Object.fromEntries(DIRS.map(d=>[d,0])),travel:10,crossing:false,route:'',coords:'',link:'',notes:'',condition:'Good',feederId:null,cameraId:null,plotId:null};
   openDialog(isNew?'Add stand':'Edit stand',`
    ${fld('name','Stand name',s.name,'text','required maxlength="60"')}
-   <div class="f2"><div>${sel('tier','Tier',[['S','S — the best'],['A','A'],['B','B'],['C','C'],['D','D'],['F','F — rarely worth it'],['Unrated','Not rated']],s.tier)}</div><div>${sel('type','Stand type',[...new Set([...STYPES,s.type].filter(Boolean))],s.type)}</div></div>
-   <label>Wind ratings</label><p class="hint" style="margin-top:0">Rate each wind direction (where it blows from) for this stand. Several can be "Best".</p>
-   <div class="rategrid">${DIRS.map(d=>`<div><label for="w_${d}" style="margin:6px 0 4px">${d}</label><select id="w_${d}" name="w_${d}">${['Avoid','Poor','Good','Best'].map((l,i)=>`<option value="${i}" ${s.wind[d]===i?'selected':''}>${l}</option>`).join('')}</select></div>`).join('')}</div>
+   <div class="f2"><div>${sel('tier','Overall grade',[['S','S'],['A','A'],['B','B'],['C','C'],['D','D'],['F','F'],['Unrated','Not graded']],s.tier)}</div><div>${sel('type','Stand type',[...new Set([...STYPES,s.type].filter(Boolean))],s.type)}</div></div>
+   <label>Grade for each wind</label><p class="hint" style="margin-top:0">Wind is where it blows <b>from</b>. S is the best, F means don't hunt it on that wind. Tap a letter.</p>
+   ${gradePicker(s.wind)}
    <div class="f2"><div>${fld('travel','Travel from camp (min)',s.travel,'number','min="0" max="240" inputmode="numeric"')}</div><div>${sel('condition','Condition',['Good','Needs repair','Unsafe'],s.condition)}</div></div>
-   <label class="check"><input type="checkbox" name="crossing" ${s.crossing?'checked':''}>Access requires the creek crossing</label>
    ${fld('route','Access route',s.route)}
    ${fld('coords','GPS — paste coordinates or a Google Maps link',s.coords,'text','placeholder="30.7871, -91.3802"')}<p class="hint">In Google Maps, press and hold on the stand, then tap the coordinates to copy them.</p>
    ${fld('link','External map link (HuntStand, onX, Google Maps)',s.link,'url','placeholder="https://"')}
@@ -1650,8 +1834,8 @@ function standDialog(c,s){
      if(!v.name.trim())throw Error('Give the stand a name.');
      let ll=null;if(v.coords.trim()){ll=parseLatLng(v.coords)||coordsOf(v.coords);if(!ll)throw Error('Couldn\'t find coordinates. Paste them like "30.7871, -91.3802" or a full Google Maps link.');v.coords=`${ll.lat.toFixed(6)}, ${ll.lng.toFixed(6)}`}
      if(v.link&&!/^https?:\/\//i.test(v.link))throw Error('Map link must start with http:// or https://');
-     const wind=Object.fromEntries(DIRS.map(d=>[d,+v['w_'+d]]));
-     const o={lat:ll?ll.lat:null,lng:ll?ll.lng:null,needsWind:DIRS.every(d=>!wind[d])&&!!s.needsWind,name:v.name.trim(),tier:v.tier,type:v.type,wind,travel:+v.travel||0,condition:v.condition,crossing:v.crossing,route:v.route,coords:v.coords.trim(),link:v.link.trim(),notes:v.notes,feederId:v.feederId||null,cameraId:v.cameraId||null,plotId:v.plotId||null};
+     const wind=Object.fromEntries(DIRS.map(d=>[d,+v['w_'+d]||0]));
+     const o={lat:ll?ll.lat:null,lng:ll?ll.lng:null,needsWind:DIRS.every(d=>!wind[d])&&!!s.needsWind,name:v.name.trim(),tier:v.tier,type:v.type,wind,travel:+v.travel||0,condition:v.condition,crossing:false,route:v.route,coords:v.coords.trim(),link:v.link.trim(),notes:v.notes,feederId:v.feederId||null,cameraId:v.cameraId||null,plotId:v.plotId||null};
      const sid=isNew?newId('s'):s.id;
      for(const[k,arr,fk]of[['feederId',c.feeders,'standId'],['cameraId',c.cameras,'standId'],['plotId',c.plots,'standId']]){
        arr.forEach(x=>{if(x[fk]===sid&&x.id!==o[k])x[fk]=null});const it=arr.find(x=>x.id===o[k]);
@@ -1686,16 +1870,17 @@ const A={
   go:el=>{location.hash=el.dataset.h},
   demoLogin:()=>{STORE.signedIn=true;save();location.hash='camps'},
   signout:()=>{STORE.signedIn=false;STORE.campId=null;save();location.hash='login'},
-  openCamp:(el,e)=>{e.preventDefault();STORE.campId=el.dataset.id;UI.homeKey=null;UI.pickYmd=null;UI.pickSes=null;UI.wx.mode=camp().demo?'demo':'live';save();location.hash='home';render()},
+  openCamp:(el,e)=>{e.preventDefault();STORE.campId=el.dataset.id;UI.homeKey=null;UI.pickYmd=null;UI.pickSes=null;save();location.hash='home';render()},
   createCamp:()=>openDialog('Set up your camp',`${fld('name','What do you call your camp?','','text','required maxlength="60" placeholder="e.g. The Bluffs"')}${fld('place','Nearest town (optional)','','text','placeholder="St. Francisville"')}
     <label>What do you hunt there?</label><div class="chips">${['Buck','Doe','Hog','Bear','Turkey','Duck','Squirrel','Rabbit','Coyote'].map(k=>`<label><input type="checkbox" name="sp" data-multi value="${k}" ${['Buck','Doe','Hog'].includes(k)?'checked':''}>${k}</label>`).join('')}</div>
     <p class="hint">Next you'll bring in your property from Google Earth — that sets the map and the sunrise times automatically.</p>`,
     {submit:'Next: my property',onSubmit:v=>{if(!v.name.trim())throw Error('Name the camp.');const sp=v['sp[]']||[];if(!sp.length)throw Error('Pick at least one animal.');
-      const id=newId('camp');STORE.camps.push({id,species:sp,projects:[],events:[...laArea6Seasons()],draws:[],deleted:[],families:[],wanted:[],invites:[],name:v.name.trim(),place:v.place,lat:DEMO_GEO.lat,lon:DEMO_GEO.lon,tz:Intl.DateTimeFormat().resolvedOptions().timeZone||'America/Chicago',demo:false,me:ME,role:'Admin',members:[{id:newId('m'),name:ME,role:'Admin',since:ymdOf(Date.now(),'America/Chicago'),familyId:''}],stands:[],feeders:[],cameras:[],plots:[],records:[],crossings:[],reservations:[],equipment:[],plans:[],shortlist:[],rules:''});
-      if(TACSYNC&&!STORE.tacCamp){STORE.tacCamp=id;applyTacSync()}STORE.campId=id;UI.setupStep='property';UI.wx.mode='live';dlg.close();save();location.hash='setup';render();return false}}),
+      const id=newId('camp');STORE.camps.push({id,ws5:1,species:sp,projects:[],events:[...laArea6Seasons()],draws:[],deleted:[],families:[],wanted:[],invites:[],name:v.name.trim(),place:v.place,lat:DEMO_GEO.lat,lon:DEMO_GEO.lon,tz:Intl.DateTimeFormat().resolvedOptions().timeZone||'America/Chicago',demo:false,me:ME,role:'Admin',members:[{id:newId('m'),name:ME,role:'Admin',since:ymdOf(Date.now(),'America/Chicago'),familyId:''}],stands:[],feeders:[],cameras:[],plots:[],records:[],crossings:[],reservations:[],equipment:[],plans:[],shortlist:[],rules:''});
+      if(TACSYNC&&!STORE.tacCamp){STORE.tacCamp=id;applyTacSync()}STORE.campId=id;UI.setupStep='property';dlg.close();save();location.hash='setup';render();return false}}),
   joinCamp:()=>openDialog('Join a camp',`${fld('code','Invite code','','text','autocomplete="off" placeholder="ABC-123" style="text-transform:uppercase;letter-spacing:.1em;font-weight:700"')}<p class="hint">It's in the text you were sent. Tapping the link in that text does the same thing.</p>`,
     {submit:'Continue',onSubmit:v=>{const k=(v.code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(k.length!==6)throw Error('Codes are 6 letters and numbers.');dlg.close();location.hash='join-'+k;return false}}),
   invite:()=>{dlg.open&&dlg.close();inviteDialog(camp())},
+  delCamp:()=>delCampDialog(camp()),
   shareInv:el=>{const c=camp();shareInvite(c,c.invites.find(i=>i.code===el.dataset.id))},
   revokeInv:el=>{const c=camp(),inv=c.invites.find(i=>i.code===el.dataset.id);inv.revoked=true;save();render();toast('Invite turned off')},
   copyText:async el=>{try{await navigator.clipboard.writeText(el.dataset.t);toast('Copied')}catch(e){const t=$('#invmsg');if(t){t.select();toast('Selected — press copy')}else toast('Copy was blocked')}},
@@ -1708,7 +1893,8 @@ const A={
   homeSes:el=>{UI.homeKey={ymd:el.dataset.y,ses:el.dataset.s};render()},
   pickFrom:el=>{UI.pickYmd=el.dataset.y;UI.pickSes=el.dataset.s},
   pickSes:el=>{UI.pickSes=el.dataset.s;render()},
-  wxMode:el=>{UI.wx.mode=el.dataset.m;render()},
+  wxMode:el=>{const c=camp();c.wxManual=el.dataset.m==='manual';save();render();if(!c.wxManual)loadForecast(c)},
+  fcRetry:()=>{const c=camp();c.fcErr=null;render();loadForecast(c,true)},
   toggleSave:el=>{const c=camp(),id=el.dataset.id,i=c.shortlist.indexOf(id);if(i>=0)c.shortlist.splice(i,1);else c.shortlist.push(id);save();render();toast(i>=0?'Removed from saved':'Saved — not reserved')},
   reserve:el=>{const c=camp(),id=el.dataset.id;const ymd=UI.pickYmd||nextSession(c).ymd,ses=UI.pickSes||nextSession(c).ses;
     const i=c.reservations.findIndex(r=>r.standId===id&&r.ymd===ymd&&r.session===ses&&r.by===c.me);
@@ -1717,7 +1903,7 @@ const A={
   editPlan:el=>planDialog(camp(),camp().plans.find(p=>p.id===el.dataset.id)),
   delPlan:el=>confirmDialog('Delete this plan?','The plan is removed. Journal records stay.','Delete plan',()=>{const c=camp();c.plans=c.plans.filter(p=>p.id!==el.dataset.id)}),
   preview:el=>{const c=camp(),p=c.plans.find(x=>x.id===el.dataset.id),b=briefing(c,p,wxFor(c));
-    openDialog('Briefing preview',`<p class="mut" style="margin-top:12px">What a ${esc(p.brief)} notification would say, using current ${c.demo&&UI.wx.mode==='demo'?'demo forecast':'manual wind'}:</p>
+    openDialog('Briefing preview',`<p class="mut" style="margin-top:12px">What a ${esc(p.brief)} notification would say, using current ${wxFor(c).mode==='demo'?'demo forecast':'manual wind'}:</p>
      <div class="card" style="margin-top:10px;border-left:4px solid var(--cu)"><div class="row sp"><b>BuckBase · ${esc(c.name)}</b><span class="sm mut">${esc(p.brief)}</span></div><p style="margin-top:6px">${esc(b.text)}</p></div>
      <h3 style="margin-top:16px">Would also notify</h3>${b.changes.length?why(b.changes.map(x=>['warn',x])):'<p class="mut">No meaningful changes — no extra alert would be sent.</p>'}
      <div style="margin-top:16px">${statusBox('unk','Not sent','Push delivery requires hosting, a service worker and a scheduler. This preview is generated in the page only.')}</div>`)},
@@ -1728,8 +1914,8 @@ const A={
   close:()=>dlg.close(),
   wl:el=>{UI.wl=el.dataset.k;render()},
   logRec:el=>el.dataset.k==='harvest'?killDialog(camp(),null,el.dataset.id):recordDialog(camp(),el.dataset.k,el.dataset.id),
-  roseDir:el=>{document.querySelectorAll('.wedge.sel').forEach(w=>w.classList.remove('sel'));el.classList.add('sel');const L=['Avoid','Poor','Good','Best'];const v=+el.dataset.v;
-    const o=$('#roseOut');o.innerHTML=`${el.dataset.d} wind → <b style="color:var(--${v>=2?'ok':v===1?'warn':'bad'})">${L[v]}</b>`;o.classList.remove('bump');void o.offsetWidth;o.classList.add('bump')},
+  roseDir:el=>{document.querySelectorAll('.wedge.sel').forEach(w=>w.classList.remove('sel'));el.classList.add('sel');const v=+el.dataset.v;
+    const o=$('#roseOut');o.innerHTML=`${el.dataset.d} wind → grade <b style="color:var(--${v>=3?'ok':v>=2?'ink':v===1?'warn':'bad'})">${gradeOf(v)}</b>`;o.classList.remove('bump');void o.offsetWidth;o.classList.add('bump')},
   fame:el=>{UI.fame=el.dataset.k;render()},
   editFamily:el=>{const c=camp();familyDialog(c,el.dataset.id?c.families.find(f=>f.id===el.dataset.id):null)},
   delFamily:el=>{const c=camp(),f=c.families.find(x=>x.id===el.dataset.id);dlg.close();confirmDialog(`Delete the ${f.name} family?`,'Members stay in the camp; they just won\'t have a family set.','Delete',()=>{c.families=c.families.filter(x=>x!==f);c.members.forEach(m=>{if(m.familyId===f.id)m.familyId=''})})},
@@ -1767,16 +1953,17 @@ const A={
   mlLineKind:el=>{const c=camp(),i=+el.dataset.i,l=c.geo.lines[i];if(!l)return;
     if(el.dataset.k==='remove'){c.geo.lines.splice(i,1)}else l.kind=el.dataset.k;
     const ok=recomputeCrossings(c);save();document.querySelectorAll('.maplibregl-popup').forEach(p=>p.remove());render();
-    toast(el.dataset.k==='remove'?'Line removed':`Marked as ${el.dataset.k==='creek'?'creek':el.dataset.k}${ok?' — crossing flags updated':''}`)},
+    toast(el.dataset.k==='remove'?'Line removed':`Marked as ${el.dataset.k==='creek'?'creek':el.dataset.k}`)},
   themeFlip:()=>{STORE.prefs.theme=themeIsDark()?'light':'dark';applyTheme();save();if(LM){LM=null}render()},
   setupGo:(el,e)=>{e&&e.preventDefault&&e.preventDefault();UI.setupStep=el.dataset.k;if(location.hash!=='#setup')location.hash='setup';else render()},
   setupHide:()=>{camp().setupHidden=true;save();render()},
   setupFinish:()=>{UI.setupStep=null},
   bulkStands:()=>{dlg.open&&dlg.close();bulkDialog(camp())},
-  bkOpt:el=>{BULK={...(BULK||{}),text:$('#bk')?.value||BULK?.text||''};BULK[el.dataset.k]=el.dataset.k==='oneBest'?el.dataset.v==='1':el.dataset.v;el.parentNode.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===el))},
+  bkOpt:el=>{BULK={...(BULK||{}),text:$('#bk')?.value||BULK?.text||''};BULK[el.dataset.k]=el.dataset.v;el.parentNode.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===el))},
   logHunt:()=>{const c=camp();UI.quickPlan={id:'quick',ymd:ymdOf(now(),c.tz),session:localHour(now(),c.tz)<12?'AM':'PM',standIds:[],quick:true};const mine=c.reservations.find(r=>r.ymd===UI.quickPlan.ymd&&r.session===UI.quickPlan.session&&r.by===c.me);if(mine)UI.quickPlan.standIds=[mine.standId];checkinDialog(c,UI.quickPlan)},
   calM:el=>{UI.calMonth=el.dataset.m;render()},
   calView:el=>{UI.calView=el.dataset.v;render()},
+  calmMotion:el=>{STORE.prefs.calm=el.checked;save();applyTheme();toast(el.checked?'Less motion':'Motion back on')},
   typeWind:el=>{camp().typeWind=el.checked;save();toast(el.checked?'Stand type now counts in wind scoring':'Stand type ignored in wind scoring')},
   mlAddStand:()=>{UI.trace=null;UI.setCamp=false;UI.editStands=false;UI.addStand=true;lmTraceBar();lmMarkers(camp());$('.lmwrap')?.scrollIntoView({behavior:RM()?'auto':'smooth',block:'center'})},
   mlEditStands:()=>{UI.trace=null;UI.setCamp=false;UI.addStand=false;UI.editStands=!UI.editStands;lmTraceBar();lmMarkers(camp());if(UI.editStands)toast('Drag any stand to move it')},
@@ -1848,13 +2035,18 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if
   if(el.tagName==='INPUT'||el.tagName==='A'){a(el,e);return} // checkboxes and links keep their default behaviour
   e.preventDefault();a(el,e)});
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('svg [data-act]')){e.preventDefault();A[e.target.dataset.act](e.target,e)}});
-document.addEventListener('submit',e=>{if(e.target.id!=='joinform')return;e.preventDefault();const f=findInvite(location.hash.slice(6));const n=$('#jn').value.trim();if(!f||!n)return;
+document.addEventListener('submit',e=>{if(e.target.id==='contactform'){e.preventDefault();const f=new FormData(e.target);const msg=String(f.get('msg')||'').trim();if(!msg){toast('Write a message first');return}
+    const body=`${msg}${f.get('diag')?`\n\n— BuckBase ${APP_VERSION} · ${navigator.userAgent}`:''}`;const subj=`BuckBase: ${f.get('topic')}`;
+    if(SITE.contact){location.href=`mailto:${SITE.contact}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(body)}`}else{navigator.clipboard.writeText(subj+'\n\n'+body).then(()=>toast('Message copied — paste it into a text or email'),()=>toast('Copy was blocked by the browser'))}return}
+  if(e.target.id!=='joinform')return;e.preventDefault();const f=findInvite(location.hash.slice(6));const n=$('#jn').value.trim();if(!f||!n)return;
   const {c,inv}=f;if(inviteState(inv)!=='Active')return render();
   if(!c.members.some(m=>m.name.toLowerCase()===n.toLowerCase()))c.members.push({id:newId('m'),name:n,role:inv.role,familyId:inv.familyId||'',since:ymdOf(now(),c.tz),src:'user',via:inv.code});
   inv.uses++;STORE.signedIn=true;STORE.campId=c.id;save();location.hash='history';setTimeout(()=>{burst();toast(`Welcome to ${c.name}, ${n}`)},300)});
 document.addEventListener('change',e=>{const el=e.target;
-  if(el.dataset.bk!=null&&BULK&&BULK.rows){BULK.rows[+el.dataset.bk][el.dataset.k]=el.value;return}
-  if(el.dataset.act==='mlLineSel'){const c=camp(),l=c.geo.lines[+el.dataset.i];if(l){l.kind=el.value;const ok=recomputeCrossings(c);save();lmRefresh(c);el.closest('.li').querySelector('.lsw').className='lsw '+el.value;toast(`${l.name}: ${el.value==='creek'?'creek':el.value}${ok?' — crossing flags updated':''}`)}return}
+  if(el.dataset.bk!=null&&BULK&&BULK.rows){const r=BULK.rows[+el.dataset.bk];r[el.dataset.k]=el.value;if(el.dataset.k==='match'){r.loose=false;const y=dlg.querySelector('.db').scrollTop;bulkPreview(camp());dlg.querySelector('.db').scrollTop=y}return}
+  if(el.dataset.bkg!=null&&BULK&&BULK.rows){const r=BULK.rows[+el.dataset.bkg];r.g[+el.dataset.gk]=+el.value;el.className='gsel wg'+el.value;const row=el.closest('.bkrow');const w=rowWind(r,BULK.cols);row.querySelector('.mrose')?.replaceWith(document.createRange().createContextualFragment(miniRose({wind:w},40)));const p=row.querySelector('.glist+p');if(p)p.innerHTML=bestWorst(w);return}
+  if(el.dataset.bkcol!=null&&BULK){BULK.cols[+el.dataset.bkcol]=el.value;const y=dlg.querySelector('.db').scrollTop;bulkPreview(camp());dlg.querySelector('.db').scrollTop=y;return}
+  if(el.dataset.act==='mlLineSel'){const c=camp(),l=c.geo.lines[+el.dataset.i];if(l){l.kind=el.value;const ok=recomputeCrossings(c);save();lmRefresh(c);el.closest('.li').querySelector('.lsw').className='lsw '+el.value;toast(`${l.name}: ${el.value==='creek'?'creek':el.value}`)}return}
   if(el.dataset.act==='tacWanted'){tacSetTag(el.dataset.id,null,el.value);render();toast(el.value?'Linked to the Wanted poster':'Unlinked');return}
   if(el.dataset.tac!=null&&TAC){const it=TAC.items[+el.dataset.tac];it[el.dataset.k]=el.type==='number'?+el.value:el.value;return}
   if(el.dataset.impKind!=null&&IMP){const p=IMP.g.points[+el.dataset.impKind];p.kind=el.value;p.match=el.value==='stand'?(matchStand(camp(),p.name)?.id||'new'):'';const y=dlg.querySelector('.db').scrollTop;dlg.close();importPreview(camp());dlg.querySelector('.db')&&(dlg.scrollTop=y);return}
@@ -1870,7 +2062,7 @@ document.addEventListener('input',e=>{const el=e.target;const q=(el.value||'').t
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='hq'){const a=[...document.querySelectorAll('#hqlist a')].find(x=>!x.hidden);if(a)location.hash=a.getAttribute('href').slice(1)}});
 
 /* ============ ROUTER ============ */
-const VIEWS={setup:vSetup,settings:vSettings,fame:vFame,families:vFamilies,wanted:vWanted,history:vHistory,calendar:()=>UI.calView==='season'?vCalendar():vCalMonth(),projects:vProjects,kills:vKills,draw:vDraw,home:vHome,pick:vPick,plans:vPlans,wildlife:vWildlife,stands:vStands,map:vMap,creek:vCreek,cameras:vCameras,journal:vJournal,manage:vSettings,feeders:vFeeders,sources:vSources,more:vSettings};
+const VIEWS={about:vAbout,help:vHelp,privacy:vPrivacy,contact:vContact,setup:vSetup,settings:vSettings,fame:vFame,families:vFamilies,wanted:vWanted,history:vHistory,calendar:()=>UI.calView==='season'?vCalendar():vCalMonth(),projects:vProjects,kills:vKills,draw:vDraw,home:vHome,pick:vPick,plans:vPlans,wildlife:vWildlife,stands:vStands,map:vMap,creek:()=>{location.replace('#map');return vMap()},cameras:vCameras,journal:vJournal,manage:vSettings,feeders:vFeeders,sources:vSources,more:vSettings};
 let lastRoute='';
 function render(){
   const h=location.hash.slice(1)||'';const app=$('#app');
@@ -1882,17 +2074,22 @@ function render(){
   else if(h.startsWith('wanted-')){html=vWantedOne(h.slice(7))}
   else html=(VIEWS[h]||vHome)();
   const y=window.scrollY;app.innerHTML=html;afterRender();
-  if(h!==lastRoute){window.scrollTo(0,0);const m=$('#main');m&&m.focus({preventScroll:true});lastRoute=h}else window.scrollTo(0,y);
+  if(h!==lastRoute){window.scrollTo(0,0);const m=$('#main');if(m){m.focus({preventScroll:true});if(!RM())m.classList.add('pagein')}lastRoute=h}else window.scrollTo(0,y);
   document.title=STORE.signedIn&&camp()?`BuckBase · ${camp().name}`:'BuckBase';
 }
 function afterRender(){
   hydratePhotos();motionAfterRender();
+  const tb=$('.tabbar');if(tb){const to=+tb.dataset.to;requestAnimationFrame(()=>requestAnimationFrame(()=>tb.style.setProperty('--i',to)));_tabPrev=to}
+  if(STORE.signedIn&&camp())document.documentElement.dataset.tod=todOf(camp());
   if(STORE.signedIn&&camp()&&!camp().demo)loadForecast(camp());
   if($('#livemap'))initLiveMap(camp());else if(LM){try{LM.map.remove()}catch(e){}LM=null}
-  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  if(RM())return;
   document.querySelectorAll('[data-count]').forEach(el=>{const to=+el.dataset.count;if(!(to>0))return;const t0=performance.now(),d=700;
     const step=t=>{const k=Math.min(1,(t-t0)/d);el.textContent=Math.round(to*(1-Math.pow(1-k,3)));if(k<1)requestAnimationFrame(step)};el.textContent='0';requestAnimationFrame(step)});
 }
 window.addEventListener('hashchange',render);
 applyTheme();render();loadTacSync();
+// keep the forecast fresh so it's already there when you open the app
+setInterval(()=>{if(document.visibilityState==='visible'&&STORE.signedIn&&camp()&&!camp().demo)loadForecast(camp())},10*MIN);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&STORE.signedIn&&camp()&&!camp().demo)loadForecast(camp())});
 }

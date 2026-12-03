@@ -114,7 +114,7 @@ function summarizeWind(hrs){
 
 /* ---------- creek ---------- */
 function crossingState(camp,now=Date.now()){
-  const r=camp.crossings[0];
+  const r=(camp.crossings||[])[0];
   if(!r)return {code:'unk',label:'Unknown',detail:'No member has reported the crossing.',age:null};
   const age=now-r.t, map={'Reported passable':'ok','Reported impassable':'bad','Elevated risk':'warn','Unknown':'unk'};
   let code=map[r.status]||'unk';
@@ -126,8 +126,12 @@ function crossingState(camp,now=Date.now()){
 /* ---------- stand scoring ----------
    Fit score 0–100 is a RANKING AID, not a probability of seeing deer.
    Wind 50 · Tier 20 · Recent activity 20 · Rest/pressure 10.
-   Hard rules run first: impassable required crossing, reserved by someone else, unsafe stand. */
+   Hard rules run first: reserved by someone else, unsafe stand. */
 const TIERS=['S','A','B','C','D','F'];
+/* Per-wind grades. Stored as 0–5: F=0 D=1 C=2 B=3 A=4 S=5. Shown only as letters. */
+const GRADES=['F','D','C','B','A','S'];
+const gradeOf=v=>GRADES[clamp(Math.round(+v||0),0,5)];
+const gradeVal=g=>{const i=GRADES.indexOf(String(g||'').trim().toUpperCase());return i<0?null:i};
 const TIER_PTS={S:20,A:17,B:13,C:9,D:5,F:1,Unrated:10};
 function standActivity(camp,stand,refMs){
   const since=refMs-30*DAY;
@@ -149,26 +153,25 @@ function scoreStand(camp,stand,ctx){
   const {hrs,ymd,session,w,now}=ctx;
   const reasons=[],flags=[];let excluded=null;
   // hard rules
-  const cs=ctx.crossing;
-  if(stand.crossing&&cs.code==='bad')excluded='Requires the creek crossing, last reported impassable';
   const resv=camp.reservations.find(r=>r.standId===stand.id&&r.ymd===ymd&&r.session===session);
   if(resv&&resv.by!==camp.me)excluded=excluded||`Reserved by ${resv.by}`;
   if(stand.condition==='Unsafe')excluded=excluded||'Marked unsafe — needs repair';
   // wind
   const adj=ctx.typeWind===false?{k:0}:typeWindRule(stand.type);
   const raw=hrs.map(h=>stand.wind[cardinal(h.dir)]??0);
-  const rs=raw.map(r=>r===1&&adj.k?clamp(r+adj.k,0,3):r);
+  const rs=raw.map(r=>(r===1||r===2)&&adj.k?clamp(r+adj.k,0,5):r);
   const windAvg=rs.length?avg(rs):null;
-  const windPts=windAvg==null?null:Math.round(50*windAvg/3);
+  const windPts=windAvg==null?null:Math.round(50*windAvg/5);
   const ws=summarizeWind(hrs);
   if(windAvg==null){flags.push(['unk','No wind data for this session — wind not evaluated'])}
   else{
-    const good=DIRS.filter(d=>stand.wind[d]>=2);
-    if(windAvg>=2.5)reasons.push(['ok',`${ws.dir} wind suits this stand (best: ${good.join(', ')||'none set'})`]);
-    else if(windAvg>=1.5)reasons.push(['ok',`${ws.dir} wind is acceptable here (best: ${good.join(', ')||'none set'})`]);
-    else reasons.push(['bad',`${ws.dir} wind is a poor match (prefers ${good.join(', ')||'— not set'})`]);
-    if(adj.k&&raw.some(r=>r===1))reasons.push([adj.k>0?'ok':'warn',adj.note]);
-    const badAt=hrs.find((h,i)=>rs[i]===0&&rs[0]>0);
+    const good=DIRS.filter(d=>stand.wind[d]>=3).sort((a,b)=>stand.wind[b]-stand.wind[a]).map(d=>d+' '+gradeOf(stand.wind[d]));
+    const g=gradeOf(stand.wind[ws.dir]);
+    if(windAvg>=3)reasons.push(['ok',`${ws.dir} wind grades ${g} here (best: ${good.join(', ')||'none set'})`]);
+    else if(windAvg>=2)reasons.push(['ok',`${ws.dir} wind grades ${g} — workable (best: ${good.join(', ')||'none set'})`]);
+    else reasons.push(['bad',`${ws.dir} wind grades ${g} — poor match (best: ${good.join(', ')||'— not set'})`]);
+    if(adj.k&&raw.some(r=>r===1||r===2))reasons.push([adj.k>0?'ok':'warn',adj.note]);
+    const badAt=hrs.find((h,i)=>rs[i]<=1&&rs[0]>=2);
     if(badAt)flags.push(['warn',`Wind turns ${cardinal(badAt.dir)} around ${fTime(badAt.t,camp.tz)} — poor for this stand from then`]);
     if(ws.spd<3)flags.push(['unk','Light winds; direction may swirl and be unreliable']);
     if(ws.gust>=22)flags.push(['warn',`Gusts to ${ws.gust} mph`]);
@@ -191,16 +194,12 @@ function scoreStand(camp,stand,ctx){
   const restPts=clamp(10-5*recent,0,10);
   if(recent)flags.push(['warn',`Hunted ${recent}× in the last 3 days`]);
   // access
-  if(stand.crossing){
-    if(cs.code==='unk'||cs.stale)flags.push(['unk',`Requires creek crossing — ${cs.code==='unk'?'status unknown':'last report '+fAgo(cs.age?now-cs.age:now,now)+', not verified today'}`]);
-    else if(cs.code==='warn')flags.push(['warn','Requires creek crossing — elevated risk reported']);
-  }
   if(resv&&resv.by===camp.me)reasons.push(['ok','Reserved by you']);
   const leave=session==='AM'?w.start-(stand.travel||0)*MIN-15*MIN:null;
   const fit=windPts==null?null:windPts+tierPts+actPts+restPts;
   return {stand,fit,parts:{wind:windPts,tier:tierPts,act:actPts,rest:restPts},windAvg,rs,reasons,flags,excluded,leave,resv};
 }
-/* How a stand's build changes a marginal ("Poor") wind. A camp rule of thumb, shown on every pick and switchable in Camp settings. */
+/* How a stand's build changes a marginal (C or D) wind grade by half a grade. A camp rule of thumb, shown on every pick and switchable in Camp settings. */
 function typeWindRule(type){
   const t=String(type||'').toLowerCase();
   if(/box/.test(t))return {k:+.5,label:'Box blind',note:'Box blind: an enclosed blind with windows shut is a little more forgiving of a marginal wind'};
@@ -208,14 +207,15 @@ function typeWindRule(type){
   if(/tree|lock|hang|ladder|climb|tripod|tower/.test(t))return {k:0,label:'Elevated stand',note:''};
   return {k:0,label:'',note:''};
 }
+const POOR=1.5; // below this average grade (between D and C) a stand goes in the 'poor wind' group
 function rankStands(camp,ymd,session,wx,now=Date.now()){
   const {w,hrs}=windowHours(camp,ymd,session,wx);
   const ctx={hrs,ymd,session,w,now,crossing:crossingState(camp,now),typeWind:camp.typeWind!==false};
   const all=camp.stands.map(s=>scoreStand(camp,s,ctx));
   const unavailable=all.filter(x=>x.excluded);
   const ok=all.filter(x=>!x.excluded);
-  const poor=ok.filter(x=>x.windAvg!=null&&x.windAvg<1.5).sort((a,b)=>b.fit-a.fit);
-  const rec=ok.filter(x=>!(x.windAvg!=null&&x.windAvg<1.5)).sort((a,b)=>(b.fit??0)-(a.fit??0)||a.stand.name.localeCompare(b.stand.name));
+  const poor=ok.filter(x=>x.windAvg!=null&&x.windAvg<POOR).sort((a,b)=>b.fit-a.fit);
+  const rec=ok.filter(x=>!(x.windAvg!=null&&x.windAvg<POOR)).sort((a,b)=>(b.fit??0)-(a.fit??0)||a.stand.name.localeCompare(b.stand.name));
   return {w,hrs,wind:summarizeWind(hrs),crossing:ctx.crossing,rec,poor,unavailable,all};
 }
 
@@ -223,15 +223,13 @@ function rankStands(camp,ymd,session,wx,now=Date.now()){
 function briefing(camp,plan,wx,now=Date.now()){
   const R=rankStands(camp,plan.ymd,plan.session,wx,now);
   const cands=plan.standIds.map(id=>R.all.find(x=>x.stand.id===id)).filter(Boolean);
-  const usable=cands.filter(c=>!c.excluded&&!(c.windAvg!=null&&c.windAvg<1.5)).sort((a,b)=>b.fit-a.fit);
+  const usable=cands.filter(c=>!c.excluded&&!(c.windAvg!=null&&c.windAvg<POOR)).sort((a,b)=>b.fit-a.fit);
   const best=usable[0],second=usable[1];
   const when=plan.session==='AM'?'this morning':'this evening';
   let text;
   if(!R.wind)text=`No forecast is connected for ${camp.name}. Your saved stands: ${cands.map(c=>c.stand.name).join(', ')}.`;
   else if(best)text=`${best.stand.name} ${plan.snapshot&&plan.snapshot.bestId===best.stand.id?'remains':'is'} your best option ${when}. ${R.wind.dir} winds around ${R.wind.spd} mph.`+(second?` ${second.stand.name} is also favorable.`:'');
   else text=`None of your saved stands suit the ${R.wind.dir} wind ${when}. Consider re-picking.`;
-  const needsX=cands.some(c=>c.stand.crossing);
-  if(needsX)text+=` Creek crossing: ${R.crossing.code==='unk'?'unknown':R.crossing.label.toLowerCase()}${R.crossing.stale?', not verified today':''}.`;
   // change detection vs. snapshot taken when plan was saved
   const changes=[];const s=plan.snapshot;
   if(s&&R.wind){
@@ -240,7 +238,6 @@ function briefing(camp,plan,wx,now=Date.now()){
     if(s.pop!=null&&R.wind.pop!=null&&R.wind.pop-s.pop>=30)changes.push(`Rain chance rose to ${R.wind.pop}%`);
   }
   for(const c of cands)if(c.excluded&&!(s&&s.excludedIds||[]).includes(c.stand.id))changes.push(`${c.stand.name} became unavailable: ${c.excluded}`);
-  if(s&&s.crossing&&s.crossing!==R.crossing.label&&needsX)changes.push(`Creek status changed: ${s.crossing} → ${R.crossing.label}`);
   return {text,changes,R,cands,best};
 }
 function snapshotFor(camp,ymd,session,standIds,wx,now){

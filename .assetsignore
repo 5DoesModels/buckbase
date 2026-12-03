@@ -8,3 +8,4 @@ wrangler.jsonc
 tools
 raw
 README.md
+worker.js
