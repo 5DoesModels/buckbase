@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 SPECIES = {
     "white-tailed deer": "Deer", "odocoileus species": "Deer", "cervidae family": "Deer", "mule deer": "Deer",
     "wild boar": "Hog", "suidae family": "Hog", "domestic pig": "Hog", "sus species": "Hog",
-    "wild turkey": "Turkey", "meleagris species": "Turkey",
+    "wild turkey": "Turkey", "meleagris species": "Turkey", "galliformes order": "Turkey", "phasianidae family": "Turkey",
     "coyote": "Coyote", "canis species": "Coyote", "red fox": "Fox", "gray fox": "Fox", "vulpes species": "Fox",
     "northern raccoon": "Raccoon", "raccoon": "Raccoon", "procyon species": "Raccoon",
     "bobcat": "Bobcat", "lynx species": "Bobcat", "american black bear": "Bear", "ursidae family": "Bear",
