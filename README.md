@@ -89,7 +89,7 @@ Pins saved in the Google Maps app (not My Maps) can be pasted one per line: `Big
 
 ## Tactacam sync (reveal_cli)
 
-`.github/workflows/tactacam-sync.yml` runs [reveal_cli](https://github.com/jrprice78/reveal_cli) every 3 hours, then `tools/tactacam_build.py` writes `data/tactacam/sync.json` (cameras, photo times, Tactacam tags, the weather Tactacam recorded) and small re-encoded thumbnails (EXIF and GPS removed). The site reads that file on load; tags you add in BuckBase stay on your device.
+`.github/workflows/tactacam-sync.yml` runs [reveal_cli](https://github.com/jrprice78/reveal_cli) every 4 hours, then `tools/tactacam_build.py` writes `data/tactacam/sync.json` (cameras, photo times, Tactacam tags, the weather Tactacam recorded) and small re-encoded thumbnails (EXIF and GPS removed). The site reads that file on load; tags you add in BuckBase stay on your device.
 
 **Read this first**
 - reveal_cli is **unofficial** and uses Tactacam's private API, which can change at any time. Review Tactacam's terms before turning this on.
