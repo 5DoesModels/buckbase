@@ -107,6 +107,13 @@ Each run commits only what changed, and Cloudflare Pages redeploys. Turn it off 
 
 `.github/workflows/tactacam-tag.yml` runs right after each sync. It installs Google's open-source **SpeciesNet** (MegaDetector + a species classifier, Apache-2.0) on GitHub's runner, tags the thumbnails it hasn't seen (Deer, Hog, Turkey, People, Empty…, with counts), and writes `data/tactacam/ai.json`. Nothing is sent to a paid service. Unsure results show as **Check these** in Wildlife → Cameras; any tag can be fixed with one tap. Set the repo variable `TACTACAM_TAGS` to `off` to stop it; `TAG_REGION` (default `LA`) sets the state for the species list. Expect ~3–5 s per photo on the free runner. Buck vs doe is not part of this model.
 
+## Shared tags, learning and buck/doe guesses (Cloudflare D1 + Workers AI)
+
+- `GET/POST /api/tags` (worker.js) stores photo tags, named bucks and buck/doe guesses in the D1 database **buckbase**. It only answers requests that came through Cloudflare Access and records who tagged what.
+- "Learning": when the AI was unsure and your camp keeps answering the same way for that camera, day or night (5+ answers, 80%+ the same), the site applies that answer for you and labels it **Camp**.
+- Hourly cron in the Worker: deer photos are sent to `@cf/meta/llama-4-scout-17b-16e-instruct` for a buck/doe count and rough points, about 15 an hour. On the Workers Free plan this stops at the free daily allowance and never bills.
+- **Stand stats** (Stands → Stand stats): deer, bucks, does or hogs per stand, by hour, wind, temperature, pressure and moon, plus named bucks. Cameras count toward the stand set on Cameras → Edit.
+
 ## Season dates
 
 The calendar is pre-filled with the LDWF 2026–27 dates for **Deer Area 6** (all of West Feliciana Parish). Check the official pamphlet each year — either-sex vs. bucks-only days and CWD-zone seasons depend on location.

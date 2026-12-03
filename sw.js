@@ -1,5 +1,5 @@
 /* BuckBase service worker — offline app shell. Bump VERSION on every deploy. */
-const VERSION = 'bb-v0.13';
+const VERSION = 'bb-v0.14';
 const SHELL = ['./', 'index.html', 'css/app.css', 'css/maplibre-gl.css', 'js/engine.js', 'js/ui.js', 'js/geo.js', 'js/data.js', 'js/app.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => {

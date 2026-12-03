@@ -184,6 +184,60 @@ function vPlans(){
 }
 
 /* ============ WILDLIFE ============ */
+/* ============ STAND STATS — from camera photos ============ */
+const STAT_KINDS=[['Deer','Deer'],['Buck','Bucks'],['Doe','Does'],['Hog','Hogs'],['any','All animals']];
+const statHit=(r,k)=>{const L=r.labels||[];if(k==='any')return !['Nothing','Untagged','Unsure','People'].includes(r.species);if(k==='Deer')return r.species==='Deer';return L.includes(k)||r.species===k};
+const dir8=w=>w&&w.windDeg!=null?DIRS[Math.round(((+w.windDeg%360)+360)%360/45)%8]:w&&w.windDir?(DWORDS[String(w.windDir).toLowerCase()]||String(w.windDir).replace(/^([NS])[NS]?([EW])$/,'$1$2').replace(/^(N|S|E|W)(N|S|E|W)(E|W)$/,'$2$3')):null;
+function hoursLabel(h){const f=x=>{const hh=(x+24)%24;return (hh%12||12)+(hh<12?' AM':' PM')};return f(h)+'–'+f(h+2)}
+function bars(vals,labels,opt={}){const mx=Math.max(1,...vals);const w=opt.w||320,h=opt.h||90,bw=w/vals.length;
+  return `<svg class="sbars" viewBox="0 0 ${w} ${h+18}" role="img" aria-label="${esc(opt.label||'')}">${vals.map((v,i)=>{const bh=Math.round((v/mx)*(h-4));return `<rect x="${(i*bw+1).toFixed(1)}" y="${h-bh}" width="${(bw-2).toFixed(1)}" height="${bh}" rx="2" fill="${opt.hi&&opt.hi(i)?'var(--cu)':'var(--ink2)'}" opacity="${v?1:.15}"><title>${esc(labels[i])}: ${v}</title></rect>`}).join('')}
+  ${labels.map((l,i)=>opt.every&&i%opt.every?'':`<text x="${(i*bw+bw/2).toFixed(1)}" y="${h+14}" text-anchor="middle" font-size="10" fill="var(--ink2)">${esc(l)}</text>`).join('')}</svg>`}
+function statGroups(c,kind,days){
+  const since=days?now()-days*DAY:0;const recs=c.records.filter(r=>r.kind==='camera'&&r.t>=since&&statHit(r,kind));
+  const legal=t=>{if(c.lat==null)return null;try{const d=daylight(ymdOf(t,c.tz),c.lat,c.lon);return t>=d.firstLight&&t<=d.lastLight}catch(e){return null}};
+  const g={};for(const r of recs){const st=standById(c,r.standId);const cam=c.cameras.find(k=>k.id===r.cameraId);const key=st?'s:'+st.id:'c:'+(cam?cam.id:'?');
+    const G=g[key]||(g[key]={key,name:st?st.name:(cam?cam.name:'Camera'),stand:st,cams:new Set(),recs:[]});G.recs.push(r);if(cam)G.cams.add(cam.name)}
+  return Object.values(g).map(G=>{const R=G.recs;const hr=Array(24).fill(0),wd=Object.fromEntries(DIRS.map(d=>[d,0])),tb=[0,0,0,0,0],moon={},pr={R:0,F:0,S:0},bucks={};let animals=0,day=0,known=0;
+    for(const r of R){const n=kind==='Buck'?Math.max(1,r.deerAI?.bucks||1):kind==='Doe'?Math.max(1,r.deerAI?.does||1):(r.count||1);animals+=n;hr[r.hr??hourIn(r.t,c.tz)]++;
+      const d=dir8(r.wx);if(d)wd[d]++;const T=r.wx&&r.wx.temp;if(T!=null)tb[T<40?0:T<50?1:T<60?2:T<70?3:4]++;if(r.wx&&r.wx.moon)moon[r.wx.moon]=(moon[r.wx.moon]||0)+1;
+      const pt=r.wx&&String(r.wx.pressureTrend||'')[0];if(pr[pt]!=null)pr[pt]++;const L=legal(r.t);if(L!=null){known++;if(L)day++}
+      if(r.buckName){const b=bucks[r.buckName]||(bucks[r.buckName]={n:0,last:0});b.n++;b.last=Math.max(b.last,r.t)}}
+    let best=0;for(let h=0;h<24;h++){if(hr[h]+hr[(h+1)%24]>hr[best]+hr[(best+1)%24])best=h}
+    const winds=DIRS.filter(d=>wd[d]).sort((a,b)=>wd[b]-wd[a]);
+    return {...G,photos:R.length,animals,hr,wd,winds,best,tb,moon,pr,bucks,dayPct:known?Math.round(day/known*100):null,last:Math.max(...R.map(r=>r.t))}}).sort((a,b)=>b.animals-a.animals);
+}
+function vStats(){
+  const c=camp();const kind=UI.statK||'Deer',days=UI.statD===undefined?30:UI.statD;const G=statGroups(c,kind,days);const kl=STAT_KINDS.find(k=>k[0]===kind)[1];
+  const camRecs=c.records.filter(r=>r.kind==='camera');const unassigned=c.cameras.filter(k=>!k.standId&&camRecs.some(r=>r.cameraId===k.id));
+  const mx=Math.max(1,...G.map(g=>g.animals));const open=UI.statOpen;
+  const detail=g=>`<div class="sdet">
+    <h3>Time of day</h3>${bars(g.hr,[...Array(24)].map((_,h)=>(h%12||12)+(h<12?'a':'p')),{every:3,label:'Photos by hour',hi:h=>h===g.best||h===(g.best+1)%24})}
+    <p class="sm mut">Busiest: <b>${hoursLabel(g.best)}</b>${g.dayPct!=null?` · ${g.dayPct}% during legal shooting light`:''}</p>
+    <h3>Wind when they showed up</h3>${bars(DIRS.map(d=>g.wd[d]),DIRS,{label:'Photos by wind direction',hi:i=>g.winds.slice(0,2).includes(DIRS[i])})}
+    <p class="sm mut">Wind from the camera's weather report (where it blows from). Compare with this stand's wind grades.</p>
+    <h3>Temperature</h3>${bars(g.tb,['<40°','40s','50s','60s','70°+'],{label:'Photos by temperature'})}
+    <div class="row" style="margin-top:8px;gap:14px;flex-wrap:wrap"><span class="sm"><b>Pressure:</b> rising ${g.pr.R} · falling ${g.pr.F} · steady ${g.pr.S}</span>
+     <span class="sm"><b>Moon:</b> ${Object.entries(g.moon).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([m,n])=>esc(m)+' '+n).join(' · ')||'—'}</span></div>
+    ${Object.keys(g.bucks).length?`<h3>Named bucks here</h3><div class="list">${Object.entries(g.bucks).sort((a,b)=>b[1].last-a[1].last).map(([n,b])=>`<div class="li"><div class="grow"><b>“${esc(n)}”</b><div class="sm mut">${b.n} photo${b.n>1?'s':''} · last ${esc(fAgo(b.last))}</div></div></div>`).join('')}</div>`:''}
+    <h3>Latest</h3><div class="photos">${g.recs.filter(r=>r.thumb).slice(0,6).map(r=>`<button class="ph tacph" data-act="tacPhoto" data-id="${esc(r.id)}"><img src="${esc(r.thumb)}" alt="" loading="lazy"><span class="cnt">${esc(tacLabel(r))} · ${esc(fDay(r.t,c.tz))}</span></button>`).join('')}</div>
+    ${g.stand?`<a class="btn ghost" style="margin-top:10px" href="#stand-${esc(g.stand.id)}">Open ${esc(g.stand.name)}</a>`:''}</div>`;
+  // named bucks across the property
+  const nb={};for(const r of camRecs)if(r.buckName){const b=nb[r.buckName]||(nb[r.buckName]={n:0,last:0,where:{},hr:Array(24).fill(0),pts:null});b.n++;if(r.t>b.last){b.last=r.t;b.lastAt=(standById(c,r.standId)||c.cameras.find(k=>k.id===r.cameraId)||{}).name}b.hr[r.hr??hourIn(r.t,c.tz)]++;const w=(standById(c,r.standId)||c.cameras.find(k=>k.id===r.cameraId)||{}).name||'?';b.where[w]=(b.where[w]||0)+1;if(r.points)b.pts=Math.max(b.pts||0,r.points)}
+  return shell('stats',`${head('Stand stats','Which stands get which deer, when, and in what weather — from your camera photos.')}
+   <div class="seg" role="group" aria-label="What to count">${STAT_KINDS.map(([k,l])=>`<button data-act="statK" data-k="${k}" aria-pressed="${kind===k}">${l}</button>`).join('')}</div>
+   <div class="seg" role="group" aria-label="Time range" style="margin-top:8px">${[[7,'7 days'],[30,'30 days'],[0,'All']].map(([d,l])=>`<button data-act="statD" data-d="${d}" aria-pressed="${days===d}">${l}</button>`).join('')}</div>
+   ${unassigned.length?`<div class="notice" style="margin-top:12px">${SI.unk} <div><b>${unassigned.length} camera${unassigned.length>1?'s aren’t':' isn’t'} tied to a stand yet</b>, so ${unassigned.length>1?'they show':'it shows'} by camera name. <a href="#cameras">Assign them on Cameras</a> → Edit.</div></div>`:''}
+   ${kind==='Buck'||kind==='Doe'?`<p class="sm mut" style="margin-top:10px">Bucks and does come from your tags and the AI's buck/doe guesses. Night photos are less certain.</p>`:''}
+   <section class="sec"><div class="sech"><h2>${esc(kl)} by stand · ${days?'last '+days+' days':'all photos'}</h2></div>
+   ${G.length?`<div class="list">${G.map((g,i)=>`<div class="srow ${open===g.key?'open':''}"><button class="li sbtn" data-act="statOpen" data-k="${esc(g.key)}" aria-expanded="${open===g.key}">
+      <span class="rank">${i+1}</span><div class="grow"><b>${esc(g.name)}</b>${!g.stand?' <span class="sm mut">(camera)</span>':''}
+       <div class="sbar"><i style="width:${Math.round(g.animals/mx*100)}%"></i></div>
+       <div class="sm mut">${g.animals} ${kind==='any'?'animals':esc(kl.toLowerCase())} in ${g.photos} photo${g.photos>1?'s':''} · best ${hoursLabel(g.best)}${g.winds.length?' · wind '+g.winds.slice(0,2).join(', '):''} · last ${esc(fAgo(g.last))}</div></div><span class="chev">${I.chev}</span></button>
+      ${open===g.key?detail(g):''}</div>`).join('')}</div>`:`<div class="empty">No ${esc(kl.toLowerCase())} in this window yet.</div>`}</section>
+   ${Object.keys(nb).length?`<section class="sec"><div class="sech"><h2>Named bucks</h2></div><div class="list">${Object.entries(nb).sort((a,b)=>b[1].last-a[1].last).map(([n,b])=>{let bh=0;b.hr.forEach((v,h)=>{if(v>b.hr[bh])bh=h});return `<div class="li"><div class="grow"><b>“${esc(n)}”</b>${b.pts?` <span class="sm">${b.pts} pt</span>`:''}<div class="sm mut">${b.n} photo${b.n>1?'s':''} · last at ${esc(b.lastAt||'?')} ${esc(fAgo(b.last))} · usually around ${(bh%12||12)+(bh<12?' AM':' PM')}</div><div class="sm">${Object.entries(b.where).sort((x,y)=>y[1]-x[1]).map(([w,k])=>esc(w)+' '+k).join(' · ')}</div></div></div>`}).join('')}</div></section>`:''}
+   <p class="sm mut" style="margin-top:14px">Counts are camera photos, not individual deer — the same deer can show up many times. Weather is what the camera recorded at the moment of the photo.</p>`);
+}
+
 function vWildlife(){
   const c=camp();const t=now();const tab=UI.wl;
   const segs=[['observed','Observed'],['historical','Historical'],['projected','Projected']];
@@ -1132,18 +1186,35 @@ function cameraDialog(c,k){
 
 /* ================= v0.10: Tactacam auto-sync (reads data/tactacam/sync.json written by the GitHub Action) ================= */
 let TACSYNC=null;
+let TACAI=null;
+/* Shared tags live in the site's own database (Cloudflare D1, behind Access) so everyone in camp sees the same tags.
+   SHARED.ok=false → fall back to tags saved on this device. */
+let SHARED={ok:false,tags:{},deer:{},bucks:[],me:null,why:'loading'};
+const tacCamp=()=>STORE.camps.find(c=>c.id===STORE.tacCamp)||null;
+const TAG_CHOICES=['Buck','Doe','Deer','Fawn','Hog','Turkey','Coyote','Raccoon','People','Other','Nothing'];
+const hourIn=(t,tz)=>{try{return +parts(t,tz||"America/Chicago").hour%24}catch(e){return new Date(t).getHours()}};
+const takenHour=p=>{const m=/T(\d\d):/.exec(p&&p.taken||'');return m?+m[1]:null};
+const isNightH=h=>h<6||h>=18;
+function localTag(id){const x=(STORE.tacTags||{})[id];if(!x)return null;
+  if(x.labels)return x;const l=x.sex?[x.sex]:x.species==='Untagged'?[]:[x.species];return {labels:l,buck_name:x.buckName||null,points:null,unsure:0,local:1}}
+function tagOf(id){return SHARED.ok?(SHARED.tags[id]||null):localTag(id)}
+/* "Learning": what your camp answered when the AI said X at this camera, day or night. */
+let LEARN={};
+function buildLearn(){LEARN={};const add=(k,l)=>{const m=LEARN[k]||(LEARN[k]={n:0,by:{}});m.n++;m.by[l]=(m.by[l]||0)+1};
+  for(const t of Object.values(SHARED.ok?SHARED.tags:{})){if(!t.ai_s||!t.labels||!t.labels.length||t.unsure)continue;const l=t.labels.includes('Buck')||t.labels.includes('Doe')||t.labels.includes('Fawn')?'Deer':t.labels[0];
+    add(`${t.cam}|${t.ai_s}|${t.night?1:0}`,l);add(`*|${t.ai_s}|${t.night?1:0}`,l)}}
+function learned(cam,aiS,night){for(const [k,min] of [[`${cam}|${aiS}|${night?1:0}`,5],[`*|${aiS}|${night?1:0}`,10]]){const m=LEARN[k];if(!m||m.n<min)continue;
+  const [top,n]=Object.entries(m.by).sort((a,b)=>b[1]-a[1])[0];if(n/m.n>=.8&&top!==aiS)return {s:top,n,of:m.n,cam:k[0]!=='*'};}return null}
 function tagToSpecies(tags){
   const t=(tags||[]).map(x=>String(x).toLowerCase());const has=re=>t.some(x=>re.test(x));
-  if(has(/buck/))return {species:'Deer',sex:'Buck'};if(has(/\bdoe/))return {species:'Deer',sex:'Doe'};if(has(/deer|fawn/))return {species:'Deer',sex:null};
-  if(has(/hog|pig|boar|swine/))return {species:'Hog'};if(has(/turkey/))return {species:'Turkey'};if(has(/coyote/))return {species:'Coyote'};
-  if(has(/raccoon|coon/))return {species:'Raccoon'};if(has(/bear/))return {species:'Bear'};if(has(/bobcat|cat/))return {species:'Bobcat'};
-  if(has(/human|person|people|vehicle|truck/))return {species:'People'};return {species:'Untagged'};
+  if(has(/buck/))return ['Buck'];if(has(/\bdoe/))return ['Doe'];if(has(/deer|fawn/))return ['Deer'];
+  if(has(/hog|pig|boar|swine/))return ['Hog'];if(has(/turkey/))return ['Turkey'];if(has(/coyote/))return ['Coyote'];
+  if(has(/raccoon|coon/))return ['Raccoon'];if(has(/human|person|people|vehicle|truck/))return ['People'];return [];
 }
-let TACAI=null;
-const AI_ICON={Deer:'🦌',Hog:'🐗',Turkey:'🦃',People:'🧍',Empty:'∅'};
-const tacCamp=()=>STORE.camps.find(c=>c.id===STORE.tacCamp)||null;
+const primaryOf=l=>l.includes('Buck')?['Deer','Buck']:l.includes('Doe')?['Deer','Doe']:l.includes('Deer')||l.includes('Fawn')?['Deer',null]:l.length?[l[0],null]:['Untagged',null];
+function wantedIdFor(c,name){if(!name)return null;const w=(c.wanted||[]).find(x=>x.name.toLowerCase()===String(name).toLowerCase());if(!w)return null;if(!w.buckId){w.buckId='W-'+w.id;w.edited=true}return w.buckId}
 function applyTacSync(){
-  const c=tacCamp();if(!c||!TACSYNC)return;const loc=STORE.tacTags||{};
+  const c=tacCamp();if(!c||!TACSYNC)return;buildLearn();
   for(const sc of TACSYNC.cameras||[]){
     let k=c.cameras.find(x=>x.revealId===sc.id)||c.cameras.find(x=>!x.revealId&&x.name.toLowerCase()===String(sc.name).toLowerCase());
     if(!k){k={id:'c-'+sc.id,name:sc.name,model:'Tactacam Reveal',standId:null,src:'tactacam'};c.cameras.push(k)}
@@ -1153,45 +1224,87 @@ function applyTacSync(){
   }
   c.records=c.records.filter(r=>r.src!=='tactacam');
   for(const p of TACSYNC.photos||[]){const k=c.cameras.find(x=>x.revealId===p.camId);const t=Date.parse(p.taken);if(!k||isNaN(t))continue;
-    const ai=TACAI&&TACAI.photos[p.id];let tg=loc[p.id]||tagToSpecies(p.tags);
-    if(!loc[p.id]&&tg.species==='Untagged'&&ai)tg={species:ai.s==='Empty'?'Nothing':ai.s,sex:null};
-    c.records.push({id:'tac-'+p.id,kind:'camera',cameraId:k.id,standId:k.standId||null,t,species:tg.species,sex:tg.sex||null,count:loc[p.id]?1:ai&&ai.n||1,
-      ai:!loc[p.id]&&ai?ai:null,check:!loc[p.id]&&!!ai&&!!ai.u,
-      thumb:p.thumb?'data/tactacam/'+p.thumb:null,tags:p.tags||[],wx:p.wx||{},buckId:tg.buckId,buckName:tg.buckName,src:'tactacam',revealPhoto:p.id,local:!!loc[p.id]})}
+    const hr=takenHour(p)??hourIn(t,c.tz);const ai=TACAI&&TACAI.photos[p.id]||null,human=tagOf(p.id),dg=SHARED.deer[p.id]||null,night=isNightH(hr);
+    let labels,count=1,check=false,lrn=null,deerAI=null,tagged=!!human;
+    if(human){labels=human.labels||[];check=!!human.unsure;count=ai&&ai.s!=='Empty'?ai.n||1:1}
+    else{const fromCam=tagToSpecies(p.tags);
+      if(fromCam.length)labels=fromCam;
+      else if(ai){lrn=(ai.u||ai.s==='Animal')?learned(k.name,ai.s,night):null;const s=lrn?lrn.s:ai.s;labels=s==='Empty'?['Nothing']:s==='Animal'?[]:[s];count=ai.n||1;check=!!ai.u&&!lrn;
+        if(ai.o)for(const o of Object.keys(ai.o))if(TAG_CHOICES.includes(o)&&!labels.includes(o))labels.push(o);
+        if(labels[0]==='Deer'&&dg){deerAI=dg;const L=[];if(dg.bucks)L.push('Buck');if(dg.does)L.push('Doe');if(L.length){labels=[...L,...labels.slice(1)]}if(dg.conf<.6)check=true}}
+      else labels=[]}
+    const [species,sex]=primaryOf(labels);const unsure=human&&human.unsure&&!labels.length;
+    c.records.push({id:'tac-'+p.id,kind:'camera',cameraId:k.id,standId:k.standId||null,t,species:unsure?'Unsure':species,sex,labels,count,points:human?.points??(deerAI&&deerAI.bucks?deerAI.points:null),
+      buckName:human?.buck_name||null,buckId:wantedIdFor(c,human?.buck_name),
+      thumb:p.thumb?'data/tactacam/'+p.thumb:null,tags:p.tags||[],wx:p.wx||{},src:'tactacam',revealPhoto:p.id,night,hr,
+      ai:!tagged?ai:null,aiRaw:ai,deerAI,learned:lrn,check:check||(!!unsure),tagged,by:human?.by||null})}
   c.records.sort((a,b)=>b.t-a.t);
+}
+async function loadShared(){
+  try{const r=await fetch('/api/tags',{cache:'no-store',credentials:'same-origin'});
+    if(!r.ok){SHARED={...SHARED,ok:false,why:r.status===401?'signin':'off'};return}
+    const j=await r.json();SHARED={ok:true,me:j.me,tags:Object.fromEntries(j.tags.map(t=>[t.photo_id,t])),deer:Object.fromEntries((j.deer||[]).map(d=>[d.photo_id,d])),bucks:j.bucks||[],why:''};
+    // one-time: copy tags made on this phone before sharing existed
+    const loc=STORE.tacTags||{};const todo=Object.keys(loc).filter(id=>!SHARED.tags[id]&&localTag(id).labels.length);
+    for(const id of todo.slice(0,200)){const t=localTag(id);await saveTag(id,{labels:t.labels,buck_name:t.buck_name},true)}
+    if(todo.length){STORE.tacTags={};save()}
+  }catch(e){SHARED={...SHARED,ok:false,why:'off'}}
 }
 async function loadTacSync(){
   try{const r=await fetch('data/tactacam/sync.json',{cache:'no-cache'});if(!r.ok)return;const j=await r.json();if(!j||!Array.isArray(j.photos))return;
     try{const a=await fetch('data/tactacam/ai.json',{cache:'no-cache'});if(a.ok){const aj=await a.json();TACAI=aj&&aj.photos?aj:null}}catch(e){}
+    await loadShared();
     TACSYNC=j;if(!STORE.tacCamp){const own=STORE.camps.find(c=>!c.demo);if(own)STORE.tacCamp=own.id}applyTacSync();render()}catch(e){}
 }
+/* Save one photo's tag: shared database when available, else this phone. */
+async function saveTag(id,t,quiet){
+  const c=tacCamp();const p=(TACSYNC?.photos||[]).find(x=>x.id===id);const ai=TACAI&&TACAI.photos[id];const cam=c&&p?c.cameras.find(k=>k.revealId===p.camId):null;
+  const body={photo_id:id,labels:t.labels||[],points:t.points??null,buck_name:t.buck_name||null,unsure:t.unsure?1:0,note:t.note||null,ai_s:ai?ai.s:null,cam:cam?cam.name:null,night:p?isNightH(takenHour(p)??12):false};
+  if(SHARED.ok){try{const r=await fetch('/api/tags',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error(r.status);
+      if(body.labels.length||body.unsure)SHARED.tags[id]={...body,by:SHARED.me,at:new Date().toISOString()};else delete SHARED.tags[id];
+      if(body.buck_name&&!SHARED.bucks.some(b=>b.name.toLowerCase()===body.buck_name.toLowerCase()))SHARED.bucks.push({name:body.buck_name});}
+    catch(e){if(!quiet)toast('Couldn’t reach the camp database — saved on this phone');STORE.tacTags=STORE.tacTags||{};STORE.tacTags[id]=body;save()}}
+  else{STORE.tacTags=STORE.tacTags||{};STORE.tacTags[id]=body;save()}
+  if(!quiet)applyTacSync();
+}
+function tacLabel(r){
+  if(r.species==='Unsure')return 'Not sure';if(r.species==='Nothing')return 'Empty';if(!r.labels||!r.labels.length)return r.ai&&r.ai.s==='Animal'?'Animal?':'Untagged';
+  return r.labels.map((l,i)=>l+(l==='Buck'&&r.points?` ${r.points}pt`:'')+(i===0&&r.count>1&&r.labels.length===1?' ×'+r.count:'')).join(' + ')+(r.buckName?` “${r.buckName}”`:'');
+}
 function tacPhotoDialog(c,r){
-  const ws=(c.wanted||[]).filter(w=>w.status!=='Harvested');const cam=c.cameras.find(k=>k.id===r.cameraId);
+  const cam=c.cameras.find(k=>k.id===r.cameraId);const st=standById(c,r.standId);
+  const T={labels:[...(r.tagged?r.labels:r.labels||[])],points:r.points??null,buck_name:r.buckName||'',unsure:r.species==='Unsure'};UI.tagDraft={id:r.revealPhoto,...T};
+  const names=[...new Set([...SHARED.bucks.map(b=>b.name),...(c.wanted||[]).filter(w=>w.status!=='Harvested').map(w=>w.name)])].sort();
+  const a=r.aiRaw,d=r.deerAI;
+  const aiLine=a?(a.s==='Empty'?'Nothing in the picture':a.s==='Animal'?'An animal — not sure what':a.s+(a.n>1?' ×'+a.n:''))+(d&&(d.bucks||d.does)?` · ${d.bucks?d.bucks+' buck'+(d.bucks>1?'s':''):''}${d.bucks&&d.does?', ':''}${d.does?d.does+' doe'+(d.does>1?'s':''):''}${d.points?` (~${d.points} pt)`:''}`:''):'';
   openDialog(`${cam?cam.name:'Camera'} · ${fDT(r.t,c.tz)}`,`
    ${r.thumb?`<img class="tacbig" src="${esc(r.thumb)}" alt="Trail camera photo">`:'<div class="empty">Photo is older than the kept window — details only.</div>'}
-   <p class="sm mut" style="margin-top:8px">Tactacam tags: ${r.tags.length?esc(r.tags.join(', ')):'none'}${r.wx&&r.wx.windDir?` · wind ${esc(r.wx.windDir)} ${esc(r.wx.wind||'')} · ${esc(r.wx.temp||'')}°`:''}${r.wx&&r.wx.moon?' · '+esc(r.wx.moon):''}</p>
-   ${r.ai?`<div class="aiguess ${r.check?'chk':''}"><b>AI says: ${esc(r.ai.s==='Empty'?'Nothing in the picture':r.ai.s==='Animal'?'An animal — not sure what':r.ai.s+(r.ai.n>1?' ×'+r.ai.n:''))}</b><span class="sm">${r.check?'Not sure — please check':'Confident ('+Math.round(r.ai.c*100)+'%)'}</span>${r.ai.s!=='Animal'?`<button type="button" class="btn cu" data-act="tacTagOne" data-id="${esc(r.revealPhoto)}" data-t="${esc(r.ai.s==='Empty'?'Nothing':r.ai.s)}">Looks right</button>`:''}</div>`:''}
-   <label>${r.ai?'Or pick the right tag':'What is it?'}</label><div class="chips">${['Buck','Doe','Deer','Hog','Turkey','Coyote','Raccoon','People','Nothing'].map(k=>`<button type="button" class="btn ${((r.sex||r.species)===k)?'on':''}" data-act="tacTagOne" data-id="${esc(r.revealPhoto)}" data-t="${k}" style="border-radius:99px">${k}</button>`).join('')}</div>
-   ${ws.length?`<label for="tw">Is it a Wanted deer?</label><select id="tw" data-act="tacWanted" data-id="${esc(r.revealPhoto)}"><option value="">No</option>${ws.map(w=>`<option value="${esc(w.id)}" ${r.buckName===w.name?'selected':''}>“${esc(w.name)}”</option>`).join('')}</select>`:''}
-   <p class="hint">Your tag is kept in BuckBase on this device. It doesn't change the photo in the Tactacam app.</p>`);
+   <p class="sm mut" style="margin-top:8px">${st?esc(st.name)+' · ':''}${r.wx&&r.wx.windDir?`wind ${esc(r.wx.windDir)} ${esc(Math.round(r.wx.wind||0))} mph · ${esc(r.wx.temp??'')}° · `:''}${r.wx&&r.wx.moon?esc(r.wx.moon):''}</p>
+   ${r.tagged?`<p class="sm" style="margin-top:6px">${SI.ok} Tagged${r.by?` by ${esc(String(r.by).split('@')[0])}`:''}: <b>${esc(tacLabel(r))}</b></p>`:''}
+   ${!r.tagged&&a?`<div class="aiguess ${r.check?'chk':''}"><b>${r.learned?'Your camp says: '+esc(r.learned.s):'AI says: '+esc(aiLine)}</b><span class="sm">${r.learned?`AI wasn't sure; your camp tagged ${r.learned.n} of ${r.learned.of} like this${r.learned.cam?' at this camera':''} as ${esc(r.learned.s)}`:r.check?'Not sure — please check':'Confident ('+Math.round(((d&&d.conf)||a.c)*100)+'%)'}</span>${r.labels.length?`<button type="button" class="btn cu" data-act="tagOk">Looks right</button>`:''}</div>`:''}
+   <label>What's in it? <span class="mut sm">(pick all that apply)</span></label>
+   <div class="chips tagchips">${TAG_CHOICES.map(k=>`<button type="button" class="btn ${T.labels.includes(k)?'on':''}" data-act="tagT" data-t="${k}" aria-pressed="${T.labels.includes(k)}">${k==='Nothing'?'Empty':k}</button>`).join('')}
+    <button type="button" class="btn ${T.unsure?'on':''}" data-act="tagT" data-t="unsure" aria-pressed="${T.unsure}">Not sure</button></div>
+   <div id="buckbox" ${T.labels.includes('Buck')?'':'hidden'}>
+    <div class="f2"><div><label for="tpts">Points</label><select id="tpts"><option value="">Don't know</option>${[2,3,4,5,6,7,8,9,10,11,12,13,14].map(n=>`<option value="${n}" ${T.points===n?'selected':''}>${n} point${n>=14?'+':''}</option>`).join('')}</select></div>
+    <div><label for="tbn">Which buck?</label><input id="tbn" list="bucknames" value="${esc(T.buck_name)}" placeholder="e.g. King" autocomplete="off" maxlength="40"><datalist id="bucknames">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div></div>
+    <p class="hint">Name a buck once and pick him from the list next time. Names that match a Wanted poster add the photo to that poster.</p></div>
+   <p class="hint">${SHARED.ok?'Tags are shared with everyone in camp.':'Tags are saved on this phone. (Shared tags turn on when the site is behind Cloudflare Access.)'}</p>`,
+   {submit:'Save tag',extra:'<button type="button" class="btn" data-act="tagNext">Skip</button>',onSubmit:()=>{const D=UI.tagDraft;D.buck_name=($('#tbn')?.value||'').trim();D.points=$('#tpts')&&$('#tpts').value?+$('#tpts').value:null;if(!D.labels.includes('Buck')){D.points=null;D.buck_name=''}
+     tacSaveAndNext(c,r,D);return false}});
 }
-function tacSetTag(id,t,wantedId){
-  const c=tacCamp();STORE.tacTags=STORE.tacTags||{};const cur=STORE.tacTags[id]||{};
-  const map={Buck:{species:'Deer',sex:'Buck'},Doe:{species:'Deer',sex:'Doe'},Deer:{species:'Deer',sex:null},Nothing:{species:'Nothing'}};
-  const next=t?{...(map[t]||{species:t}),buckId:cur.buckId,buckName:cur.buckName}:{...cur};
-  if(wantedId!==undefined){const w=(c.wanted||[]).find(x=>x.id===wantedId);if(w){if(!w.buckId){w.buckId='W-'+w.id;w.edited=true}next.buckId=w.buckId;next.buckName=w.name;next.species='Deer';next.sex=next.sex||'Buck'}else{delete next.buckId;delete next.buckName}}
-  STORE.tacTags[id]=next;applyTacSync();save();
-}
+function tacNextAfter(c,r){const f=UI.tacF||'all';const list=c.records.filter(x=>x.src==='tactacam'&&x.thumb&&(f==='all'?!x.tagged&&x.species!=='Nothing':tacMatch(x,f)&&(f==='check'||!x.tagged)));const i=list.findIndex(x=>x.t<r.t);return list[i<0?0:i]&&list[i<0?0:i].id!==r.id?list[i<0?0:i]:null}
+async function tacSaveAndNext(c,r,D){const next=tacNextAfter(c,r);dlg.close();await saveTag(r.revealPhoto,D);toast('Tagged: '+(D.unsure&&!D.labels.length?'Not sure':D.labels.join(' + ')||'cleared'));render();
+  if(next){const nr=c.records.find(x=>x.id===next.id);if(nr)setTimeout(()=>tacPhotoDialog(c,nr),200)}}
 /* Photo gallery with AI tag filters */
-const TAC_FILTERS=[['all','All'],['Deer','Deer'],['Buck','Bucks'],['Hog','Hogs'],['Turkey','Turkey'],['People','People'],['other','Other'],['check','Check these'],['Untagged','Untagged'],['Nothing','Empty']];
-function tacMatch(r,f){if(f==='all')return r.species!=='Nothing';if(f==='Buck')return r.sex==='Buck';if(f==='check')return r.check;if(f==='other')return !['Deer','Hog','Turkey','People','Nothing','Untagged'].includes(r.species);return r.species===f}
-function tacLabel(r){const n=r.count>1?' ×'+r.count:'';const s=r.sex||(r.species==='Nothing'?'Empty':r.species==='Animal'?'Animal?':r.species);return s+n}
+const TAC_FILTERS=[['all','All'],['Deer','Deer'],['Buck','Bucks'],['Doe','Does'],['Hog','Hogs'],['Turkey','Turkey'],['People','People'],['other','Other'],['check','Check these'],['Untagged','Untagged'],['Nothing','Empty']];
+function tacMatch(r,f){const L=r.labels||[];if(f==='all')return r.species!=='Nothing';if(f==='Buck')return L.includes('Buck');if(f==='check')return r.check;if(f==='Deer')return r.species==='Deer';if(f==='other')return !['Deer','Hog','Turkey','People','Nothing','Untagged','Unsure'].includes(r.species)||L.length>1&&!L.every(x=>['Deer','Buck','Doe','Fawn'].includes(x));if(f==='Untagged')return r.species==='Untagged';return L.includes(f)||r.species===f}
 function tacGallery(c){
   if(STORE.tacCamp!==c.id||!TACSYNC)return '';
   const all=c.records.filter(r=>r.src==='tactacam'&&r.thumb);const f=UI.tacF||'all';
   const cnt=k=>all.filter(r=>tacMatch(r,k)).length;
   const list=all.filter(r=>tacMatch(r,f));const shown=list.slice(0,UI.tacN||24);
-  const tile=r=>`<button class="ph tacph" data-act="tacPhoto" data-id="${esc(r.id)}"><img src="${esc(r.thumb)}" alt="${esc(tacLabel(r))}" loading="lazy">${r.ai?`<span class="aib ${r.check?'chk':''}">${r.check?'Check':'AI'}</span>`:''}<span class="cnt">${esc(tacLabel(r))} · ${esc(fDay(r.t,c.tz))}</span></button>`;
+  const tile=r=>`<button class="ph tacph" data-act="tacPhoto" data-id="${esc(r.id)}"><img src="${esc(r.thumb)}" alt="${esc(tacLabel(r))}" loading="lazy">${r.tagged?`<span class="aib ok">✓</span>`:r.ai?`<span class="aib ${r.check?'chk':''}">${r.check?'Check':r.learned?'Camp':'AI'}</span>`:''}<span class="cnt">${esc(tacLabel(r))} · ${esc(fDay(r.t,c.tz))}</span></button>`;
   const stats=TACAI?`<p class="sm mut" style="margin-top:4px">${Object.keys(TACAI.photos).length.toLocaleString()} of ${all.length.toLocaleString()} photos tagged by AI${Object.keys(TACAI.photos).length<all.length?' — the rest are tagged over the next few runs':''}. Tap any photo to fix a tag.</p>`:'<p class="sm mut" style="margin-top:4px">AI tagging hasn\u2019t run yet. It runs twice a day.</p>';
   return `<section class="sec"><div class="sech"><h2>Camera photos</h2></div>${stats}
    <div class="chips tacchips" role="group" aria-label="Show">${TAC_FILTERS.map(([k,l])=>{const n=cnt(k);return n||k==='all'||k===f?`<button type="button" class="btn ${f===k?'on':''}" data-act="tacF" data-k="${k}" aria-pressed="${f===k}">${l} <small>${n.toLocaleString()}</small></button>`:''}).join('')}</div>
@@ -1344,7 +1457,7 @@ async function findCreeks(c){
 const GROUPS=[
   {k:'home',label:'Home',ic:I.home,routes:['home'],subs:[]},
   {k:'property',label:'Property',ic:I.map,routes:['map','feeders'],subs:[['map','Map'],['feeders','Feeders']]},
-  {k:'stands',label:'Stands',ic:I.pick,routes:['pick','stands','stand','draw','plans'],subs:[['pick','Pick my stand'],['stands','All stands'],['draw','Stand draw']]},
+  {k:'stands',label:'Stands',ic:I.pick,routes:['pick','stands','stand','stats','draw','plans'],subs:[['pick','Pick my stand'],['stands','All stands'],['stats','Stand stats'],['draw','Stand draw']]},
   {k:'wildlife',label:'Wildlife',ic:I.wild,routes:['wildlife','cameras','journal'],subs:[['wildlife','Deer activity'],['cameras','Cameras'],['journal','Sightings log']]},
   
   {k:'camp',label:'Camp',ic:I.users,routes:['calendar','projects','kills','wanted','fame','history','families'],subs:[['calendar','Calendar'],['kills','Kills'],['wanted','Wanted'],['fame','Hall of Fame'],['history','History'],['families','Members']]},
@@ -1671,7 +1784,7 @@ function vCalMonth(){
 }
 
 /* ---------- camp settings (replaces "Camp management") ---------- */
-const APP_VERSION='0.13';
+const APP_VERSION='0.14';
 const SITE={contact:''}; // site owner's email for the Contact page — set this once you have one
 function vSettings(){
   const c=camp();
@@ -1954,7 +2067,13 @@ const A={
   tacPhoto:el=>{const c=camp();tacPhotoDialog(c,c.records.find(r=>r.id===el.dataset.id))},
   tacF:el=>{UI.tacF=el.dataset.k;UI.tacN=24;render()},
   tacMore:()=>{UI.tacN=(UI.tacN||24)+48;render()},
-  tacTagOne:el=>{tacSetTag(el.dataset.id,el.dataset.t);const c=camp();dlg.close();render();const f=UI.tacF||'all';const next=c.records.find(r=>r.src==='tactacam'&&r.thumb&&(f==='check'?r.check:r.species==='Untagged'));toast('Tagged '+el.dataset.t);if(next)setTimeout(()=>tacPhotoDialog(c,next),250)},
+  statK:el=>{UI.statK=el.dataset.k;UI.statOpen=null;render()},
+  statD:el=>{UI.statD=+el.dataset.d;render()},
+  statOpen:el=>{UI.statOpen=UI.statOpen===el.dataset.k?null:el.dataset.k;render()},
+  tagT:el=>{const D=UI.tagDraft;const t=el.dataset.t;if(t==='unsure'){D.unsure=!D.unsure}else if(t==='Nothing'){D.labels=D.labels.includes('Nothing')?[]:['Nothing']}else{D.labels=D.labels.filter(x=>x!=='Nothing');D.labels=D.labels.includes(t)?D.labels.filter(x=>x!==t):[...D.labels,t];if(t==='Buck'||t==='Doe'||t==='Fawn')D.labels=D.labels.filter(x=>x!=='Deer');if(t==='Deer')D.labels=D.labels.filter(x=>!['Buck','Doe','Fawn'].includes(x))}
+    document.querySelectorAll('.tagchips [data-act=tagT]').forEach(b=>{const on=b.dataset.t==='unsure'?D.unsure:D.labels.includes(b.dataset.t);b.classList.toggle('on',on);b.setAttribute('aria-pressed',on)});const bb=$('#buckbox');if(bb)bb.hidden=!D.labels.includes('Buck')},
+  tagOk:()=>{const c=camp();const r=c.records.find(x=>x.revealPhoto===UI.tagDraft.id);if(r)tacSaveAndNext(c,r,{labels:r.labels,points:r.points,buck_name:r.buckName})},
+  tagNext:()=>{const c=camp();const r=c.records.find(x=>x.revealPhoto===UI.tagDraft.id);const n=r&&tacNextAfter(c,r);dlg.close();if(n)setTimeout(()=>tacPhotoDialog(c,n),150)},
   mlStyle:el=>{UI.mapStyle=el.dataset.k;document.querySelectorAll('.lmseg button').forEach(b=>b.setAttribute('aria-pressed',b===el));const n=$('#tilenote');if(n)n.hidden=!UI.tilesBlocked;lmRebuild()},
   mlFit:()=>{const b=LM&&lmBounds(camp(),.08);if(b)LM.map.fitBounds(b,{padding:36,duration:RM()?0:800})},
   mlLocate:()=>{if(!navigator.geolocation)return toast('Location isn\'t available on this device');
@@ -2068,7 +2187,6 @@ document.addEventListener('change',e=>{const el=e.target;
   if(el.dataset.bkg!=null&&BULK&&BULK.rows){const r=BULK.rows[+el.dataset.bkg];r.g[+el.dataset.gk]=+el.value;el.className='gsel wg'+el.value;const row=el.closest('.bkrow');const w=rowWind(r,BULK.cols);row.querySelector('.mrose')?.replaceWith(document.createRange().createContextualFragment(miniRose({wind:w},40)));const p=row.querySelector('.glist+p');if(p)p.innerHTML=bestWorst(w);return}
   if(el.dataset.bkcol!=null&&BULK){BULK.cols[+el.dataset.bkcol]=el.value;const y=dlg.querySelector('.db').scrollTop;bulkPreview(camp());dlg.querySelector('.db').scrollTop=y;return}
   if(el.dataset.act==='mlLineSel'){const c=camp(),l=c.geo.lines[+el.dataset.i];if(l){l.kind=el.value;const ok=recomputeCrossings(c);save();lmRefresh(c);el.closest('.li').querySelector('.lsw').className='lsw '+el.value;toast(`${l.name}: ${el.value==='creek'?'creek':el.value}`)}return}
-  if(el.dataset.act==='tacWanted'){tacSetTag(el.dataset.id,null,el.value);render();toast(el.value?'Linked to the Wanted poster':'Unlinked');return}
   if(el.dataset.tac!=null&&TAC){const it=TAC.items[+el.dataset.tac];it[el.dataset.k]=el.type==='number'?+el.value:el.value;return}
   if(el.dataset.impKind!=null&&IMP){const p=IMP.g.points[+el.dataset.impKind];p.kind=el.value;p.match=el.value==='stand'?(matchStand(camp(),p.name)?.id||'new'):'';const y=dlg.querySelector('.db').scrollTop;dlg.close();importPreview(camp());dlg.querySelector('.db')&&(dlg.scrollTop=y);return}
   if(el.dataset.impMatch!=null&&IMP){IMP.g.points[+el.dataset.impMatch].match=el.value;return}
@@ -2083,7 +2201,7 @@ document.addEventListener('input',e=>{const el=e.target;const q=(el.value||'').t
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='hq'){const a=[...document.querySelectorAll('#hqlist a')].find(x=>!x.hidden);if(a)location.hash=a.getAttribute('href').slice(1)}});
 
 /* ============ ROUTER ============ */
-const VIEWS={about:vAbout,help:vHelp,privacy:vPrivacy,contact:vContact,setup:vSetup,settings:vSettings,fame:vFame,families:vFamilies,wanted:vWanted,history:vHistory,calendar:()=>UI.calView==='season'?vCalendar():vCalMonth(),projects:vProjects,kills:vKills,draw:vDraw,home:vHome,pick:vPick,plans:vPlans,wildlife:vWildlife,stands:vStands,map:vMap,creek:()=>{location.replace('#map');return vMap()},cameras:vCameras,journal:vJournal,manage:vSettings,feeders:vFeeders,sources:vSources,more:vSettings};
+const VIEWS={stats:vStats,about:vAbout,help:vHelp,privacy:vPrivacy,contact:vContact,setup:vSetup,settings:vSettings,fame:vFame,families:vFamilies,wanted:vWanted,history:vHistory,calendar:()=>UI.calView==='season'?vCalendar():vCalMonth(),projects:vProjects,kills:vKills,draw:vDraw,home:vHome,pick:vPick,plans:vPlans,wildlife:vWildlife,stands:vStands,map:vMap,creek:()=>{location.replace('#map');return vMap()},cameras:vCameras,journal:vJournal,manage:vSettings,feeders:vFeeders,sources:vSources,more:vSettings};
 let lastRoute='';
 function render(){
   const h=location.hash.slice(1)||'';const app=$('#app');
