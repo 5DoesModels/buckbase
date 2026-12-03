@@ -17,7 +17,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: tactacam-sync
+  group: tactacam
   cancel-in-progress: false
 
 env:
@@ -92,4 +92,4 @@ jobs:
           git add data/tactacam
           if git diff --cached --quiet; then echo "Nothing new."; exit 0; fi
           git commit -m "Tactacam sync $(date '+%Y-%m-%d %H:%M')"
-          git push
+          git pull --rebase -q && git push

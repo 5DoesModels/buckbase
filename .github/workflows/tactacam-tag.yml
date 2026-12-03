@@ -1,0 +1,62 @@
+# Free AI tags for Tactacam photos: SpeciesNet (Google, open source: MegaDetector + species classifier)
+# runs on GitHub's runner over the thumbnails and writes data/tactacam/ai.json. No paid services.
+# Runs twice a day (and can be run by hand). Uses about 10–20 runner minutes a day once caught up.
+name: Tactacam tags
+
+on:
+  schedule:
+    - cron: "41 11,23 * * *"     # ~5:40 AM and 5:40 PM Central
+  workflow_dispatch:
+    inputs:
+      max:
+        description: "Most photos to tag this run"
+        required: false
+        default: "1200"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tactacam            # never runs at the same time as the sync
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    if: vars.TACTACAM_SYNC == 'on' && vars.TACTACAM_TAGS != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache Python packages and the AI model
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/kagglehub
+          key: speciesnet-cpu-v1
+
+      - name: Install SpeciesNet (CPU only)
+        run: |
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install "speciesnet>=5,<6"
+
+      - name: Tag new photos
+        env:
+          TAG_COUNTRY: ${{ vars.TAG_COUNTRY || 'USA' }}
+          TAG_REGION: ${{ vars.TAG_REGION || 'LA' }}
+        run: python tools/tactacam_tag.py --data data/tactacam --max "${{ inputs.max || 1200 }}" --minutes 55
+
+      - name: Commit
+        if: ${{ !cancelled() }}
+        run: |
+          git config user.name "buckbase-sync"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/tactacam/ai.json
+          if git diff --cached --quiet; then echo "Nothing new."; exit 0; fi
+          git commit -m "Tactacam tags $(date '+%Y-%m-%d %H:%M')"
+          git pull --rebase -q && git push

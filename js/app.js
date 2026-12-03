@@ -356,10 +356,7 @@ function vCameras(){
   const c=camp();const ph=c.records.filter(r=>r.kind==='camera'&&r.photoId).slice(0,24);
   return shell('cameras',`${head('Cameras','Tactacam REVEAL')}
   ${tacSyncCard(c)}
-  ${(()=>{if(STORE.tacCamp!==c.id||!TACSYNC)return '';const un=c.records.filter(r=>r.src==='tactacam'&&r.species==='Untagged'&&r.thumb).slice(0,12);const rec=c.records.filter(r=>r.src==='tactacam'&&r.thumb&&r.species!=='Untagged').slice(0,24);
-    const tile=r=>`<button class="ph tacph" data-act="tacPhoto" data-id="${esc(r.id)}"><img src="${esc(r.thumb)}" alt="${esc(r.sex||r.species)}" loading="lazy"><span class="cnt">${esc(r.sex||r.species)} · ${esc(fDay(r.t,c.tz))}</span></button>`;
-    return (un.length?`<section class="sec"><div class="sech"><h2>Needs a tag · ${c.records.filter(r=>r.src==='tactacam'&&r.species==='Untagged'&&r.thumb).length}</h2></div><div class="photos">${un.map(tile).join('')}</div></section>`:'')+
-      (rec.length?`<section class="sec"><div class="sech"><h2>Latest from the cameras</h2></div><div class="photos">${rec.map(tile).join('')}</div></section>`:'')})()}
+  ${tacGallery(c)}
   <details class="more card" style="margin-top:12px"><summary>Import photos by hand instead</summary><p class="mut">Save photos from the REVEAL app to your phone, then import and tag them.</p>
    <button class="btn cu" data-act="tacImport" style="margin-top:10px">${I.photo}Import Tactacam photos</button></details>
   ${TACSYNC&&STORE.tacCamp===c.id?'':statusBox('unk','Camera battery and signal','Sample values until the Tactacam sync is running.')}
@@ -391,7 +388,7 @@ function vManage(){
    <div class="card"><h2>Equipment</h2><div class="list" style="margin-top:8px">${c.equipment.map(e=>`<div class="li"><div class="grow"><b>${esc(e.name)}</b><div class="sm mut">${esc(e.notes||'')} · due ${esc(fDay(e.due,c.tz))}</div></div>${stat(e.status==='Good'?'ok':'warn',e.status)}</div>`).join('')}</div></div>
    <div class="card"><div class="row sp"><h2>Members · ${c.members.length}</h2><a class="btn ghost" href="#families">Families</a><button class="btn cu" data-act="invite">${I.chat}Invite someone</button></div><div class="list" style="margin-top:8px">${c.members.map(m=>`<button class="li" data-act="member" data-id="${esc(m.id)}" style="width:100%;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;cursor:pointer"><span class="grow"><b>${famDot(c,m.name)}${esc(m.name)}</b><div class="sm mut">${esc(famOf(c,m.name)?.name||'')} · since ${esc((m.since||'').slice(0,4))}</div></span><span class="sm mut">${esc(m.role)}</span></button>`).join('')}</div>
      ${c.invites.length?`<h3 style="margin-top:14px">Invites</h3><div class="list" style="margin-top:6px">${c.invites.slice(0,6).map(inv=>{const st=inviteState(inv);return `<div class="li"><div class="grow"><b style="letter-spacing:.06em">${esc(fmtCode(inv.code))}</b>${inv.note?' · '+esc(inv.note):''}<div class="sm mut">${esc(inv.role)} · used ${inv.uses}${inv.max?'/'+inv.max:''} · ${esc(fAgo(inv.created))}</div></div>${st==='Active'?`<button class="btn" data-act="shareInv" data-id="${esc(inv.code)}">Send</button><button class="btn ghost" data-act="revokeInv" data-id="${esc(inv.code)}">Turn off</button>`:stat('unk',st)}</div>`}).join('')}</div>`:''}
-     <p class="sm mut" style="margin-top:6px">Admins can edit stands, delete records and manage members. Members can log hunts, sightings and camera notests.</p></div>
+     <p class="sm mut" style="margin-top:6px">Admins can edit stands, delete records and manage members. Members can log hunts, sightings and camera notes.</p></div>
    <div class="card"><h2>Reservations</h2><div class="list" style="margin-top:8px">${c.reservations.map(r=>`<div class="li"><div class="grow"><b>${esc(standById(c,r.standId)?.name||'?')}</b><div class="sm mut">${esc(sesLabel(c,r.ymd,r.session))} · ${esc(r.by)}</div></div>${srcChip(r)}</div>`).join('')||'<div class="empty">None.</div>'}</div></div>
    <div class="card"><h2>Food plots</h2><div class="list" style="margin-top:8px">${c.plots.map(p=>`<div class="li"><div class="grow"><b>${esc(p.name)}</b><div class="sm mut">${p.acres} ac · ${esc(p.crop)} · planted ${esc(fAgo(p.planted))}</div></div></div>`).join('')||'<div class="empty">None.</div>'}</div></div>
    <div class="card"><h2>Camp rules</h2><p style="margin-top:8px">${esc(c.rules||'None written.')}</p></div>
@@ -1142,6 +1139,8 @@ function tagToSpecies(tags){
   if(has(/raccoon|coon/))return {species:'Raccoon'};if(has(/bear/))return {species:'Bear'};if(has(/bobcat|cat/))return {species:'Bobcat'};
   if(has(/human|person|people|vehicle|truck/))return {species:'People'};return {species:'Untagged'};
 }
+let TACAI=null;
+const AI_ICON={Deer:'🦌',Hog:'🐗',Turkey:'🦃',People:'🧍',Empty:'∅'};
 const tacCamp=()=>STORE.camps.find(c=>c.id===STORE.tacCamp)||null;
 function applyTacSync(){
   const c=tacCamp();if(!c||!TACSYNC)return;const loc=STORE.tacTags||{};
@@ -1154,13 +1153,16 @@ function applyTacSync(){
   }
   c.records=c.records.filter(r=>r.src!=='tactacam');
   for(const p of TACSYNC.photos||[]){const k=c.cameras.find(x=>x.revealId===p.camId);const t=Date.parse(p.taken);if(!k||isNaN(t))continue;
-    const tg=loc[p.id]||tagToSpecies(p.tags);
-    c.records.push({id:'tac-'+p.id,kind:'camera',cameraId:k.id,standId:k.standId||null,t,species:tg.species,sex:tg.sex||null,count:1,
+    const ai=TACAI&&TACAI.photos[p.id];let tg=loc[p.id]||tagToSpecies(p.tags);
+    if(!loc[p.id]&&tg.species==='Untagged'&&ai)tg={species:ai.s==='Empty'?'Nothing':ai.s,sex:null};
+    c.records.push({id:'tac-'+p.id,kind:'camera',cameraId:k.id,standId:k.standId||null,t,species:tg.species,sex:tg.sex||null,count:loc[p.id]?1:ai&&ai.n||1,
+      ai:!loc[p.id]&&ai?ai:null,check:!loc[p.id]&&!!ai&&!!ai.u,
       thumb:p.thumb?'data/tactacam/'+p.thumb:null,tags:p.tags||[],wx:p.wx||{},buckId:tg.buckId,buckName:tg.buckName,src:'tactacam',revealPhoto:p.id,local:!!loc[p.id]})}
   c.records.sort((a,b)=>b.t-a.t);
 }
 async function loadTacSync(){
   try{const r=await fetch('data/tactacam/sync.json',{cache:'no-cache'});if(!r.ok)return;const j=await r.json();if(!j||!Array.isArray(j.photos))return;
+    try{const a=await fetch('data/tactacam/ai.json',{cache:'no-cache'});if(a.ok){const aj=await a.json();TACAI=aj&&aj.photos?aj:null}}catch(e){}
     TACSYNC=j;if(!STORE.tacCamp){const own=STORE.camps.find(c=>!c.demo);if(own)STORE.tacCamp=own.id}applyTacSync();render()}catch(e){}
 }
 function tacPhotoDialog(c,r){
@@ -1168,7 +1170,8 @@ function tacPhotoDialog(c,r){
   openDialog(`${cam?cam.name:'Camera'} · ${fDT(r.t,c.tz)}`,`
    ${r.thumb?`<img class="tacbig" src="${esc(r.thumb)}" alt="Trail camera photo">`:'<div class="empty">Photo is older than the kept window — details only.</div>'}
    <p class="sm mut" style="margin-top:8px">Tactacam tags: ${r.tags.length?esc(r.tags.join(', ')):'none'}${r.wx&&r.wx.windDir?` · wind ${esc(r.wx.windDir)} ${esc(r.wx.wind||'')} · ${esc(r.wx.temp||'')}°`:''}${r.wx&&r.wx.moon?' · '+esc(r.wx.moon):''}</p>
-   <label>What is it?</label><div class="chips">${['Buck','Doe','Deer','Hog','Turkey','Coyote','People','Nothing'].map(k=>`<button type="button" class="btn ${((r.sex||r.species)===k)?'on':''}" data-act="tacTagOne" data-id="${esc(r.revealPhoto)}" data-t="${k}" style="border-radius:99px">${k}</button>`).join('')}</div>
+   ${r.ai?`<div class="aiguess ${r.check?'chk':''}"><b>AI says: ${esc(r.ai.s==='Empty'?'Nothing in the picture':r.ai.s==='Animal'?'An animal — not sure what':r.ai.s+(r.ai.n>1?' ×'+r.ai.n:''))}</b><span class="sm">${r.check?'Not sure — please check':'Confident ('+Math.round(r.ai.c*100)+'%)'}</span>${r.ai.s!=='Animal'?`<button type="button" class="btn cu" data-act="tacTagOne" data-id="${esc(r.revealPhoto)}" data-t="${esc(r.ai.s==='Empty'?'Nothing':r.ai.s)}">Looks right</button>`:''}</div>`:''}
+   <label>${r.ai?'Or pick the right tag':'What is it?'}</label><div class="chips">${['Buck','Doe','Deer','Hog','Turkey','Coyote','Raccoon','People','Nothing'].map(k=>`<button type="button" class="btn ${((r.sex||r.species)===k)?'on':''}" data-act="tacTagOne" data-id="${esc(r.revealPhoto)}" data-t="${k}" style="border-radius:99px">${k}</button>`).join('')}</div>
    ${ws.length?`<label for="tw">Is it a Wanted deer?</label><select id="tw" data-act="tacWanted" data-id="${esc(r.revealPhoto)}"><option value="">No</option>${ws.map(w=>`<option value="${esc(w.id)}" ${r.buckName===w.name?'selected':''}>“${esc(w.name)}”</option>`).join('')}</select>`:''}
    <p class="hint">Your tag is kept in BuckBase on this device. It doesn't change the photo in the Tactacam app.</p>`);
 }
@@ -1179,13 +1182,29 @@ function tacSetTag(id,t,wantedId){
   if(wantedId!==undefined){const w=(c.wanted||[]).find(x=>x.id===wantedId);if(w){if(!w.buckId){w.buckId='W-'+w.id;w.edited=true}next.buckId=w.buckId;next.buckName=w.name;next.species='Deer';next.sex=next.sex||'Buck'}else{delete next.buckId;delete next.buckName}}
   STORE.tacTags[id]=next;applyTacSync();save();
 }
+/* Photo gallery with AI tag filters */
+const TAC_FILTERS=[['all','All'],['Deer','Deer'],['Buck','Bucks'],['Hog','Hogs'],['Turkey','Turkey'],['People','People'],['other','Other'],['check','Check these'],['Untagged','Untagged'],['Nothing','Empty']];
+function tacMatch(r,f){if(f==='all')return r.species!=='Nothing';if(f==='Buck')return r.sex==='Buck';if(f==='check')return r.check;if(f==='other')return !['Deer','Hog','Turkey','People','Nothing','Untagged'].includes(r.species);return r.species===f}
+function tacLabel(r){const n=r.count>1?' ×'+r.count:'';const s=r.sex||(r.species==='Nothing'?'Empty':r.species==='Animal'?'Animal?':r.species);return s+n}
+function tacGallery(c){
+  if(STORE.tacCamp!==c.id||!TACSYNC)return '';
+  const all=c.records.filter(r=>r.src==='tactacam'&&r.thumb);const f=UI.tacF||'all';
+  const cnt=k=>all.filter(r=>tacMatch(r,k)).length;
+  const list=all.filter(r=>tacMatch(r,f));const shown=list.slice(0,UI.tacN||24);
+  const tile=r=>`<button class="ph tacph" data-act="tacPhoto" data-id="${esc(r.id)}"><img src="${esc(r.thumb)}" alt="${esc(tacLabel(r))}" loading="lazy">${r.ai?`<span class="aib ${r.check?'chk':''}">${r.check?'Check':'AI'}</span>`:''}<span class="cnt">${esc(tacLabel(r))} · ${esc(fDay(r.t,c.tz))}</span></button>`;
+  const stats=TACAI?`<p class="sm mut" style="margin-top:4px">${Object.keys(TACAI.photos).length.toLocaleString()} of ${all.length.toLocaleString()} photos tagged by AI${Object.keys(TACAI.photos).length<all.length?' — the rest are tagged over the next few runs':''}. Tap any photo to fix a tag.</p>`:'<p class="sm mut" style="margin-top:4px">AI tagging hasn\u2019t run yet. It runs twice a day.</p>';
+  return `<section class="sec"><div class="sech"><h2>Camera photos</h2></div>${stats}
+   <div class="chips tacchips" role="group" aria-label="Show">${TAC_FILTERS.map(([k,l])=>{const n=cnt(k);return n||k==='all'||k===f?`<button type="button" class="btn ${f===k?'on':''}" data-act="tacF" data-k="${k}" aria-pressed="${f===k}">${l} <small>${n.toLocaleString()}</small></button>`:''}).join('')}</div>
+   <div class="photos" style="margin-top:10px">${shown.map(tile).join('')||'<div class="empty">No photos here.</div>'}</div>
+   ${list.length>shown.length?`<button class="btn" style="margin-top:10px;width:100%" data-act="tacMore">Show more (${(list.length-shown.length).toLocaleString()} left)</button>`:''}</section>`;
+}
 function tacSyncCard(c){
   if(!TACSYNC)return `<div class="card import"><div class="row sp nw"><h2>Automatic Tactacam sync</h2>${stat('unk','Not set up')}</div>
     <p class="mut" style="margin-top:6px">Once BuckBase is on GitHub + Cloudflare, a scheduled job can pull every new REVEAL photo, its tags, the weather Tactacam recorded and each camera's battery and signal — no saving photos by hand. Setup steps are in README.md under “Tactacam sync”.</p></div>`;
   const n=TACSYNC.photos.length,un=c&&c.id===STORE.tacCamp?c.records.filter(r=>r.src==='tactacam'&&r.species==='Untagged'&&r.thumb).length:0;
   return `<div class="card import"><div class="row sp nw"><h2>Synced from Tactacam</h2>${stat('ok','Updated '+fAgo(Date.parse(TACSYNC.updated)))}</div>
    <p class="mut" style="margin-top:6px">${n.toLocaleString()} photos from ${TACSYNC.cameras.length} cameras. New photos arrive every few hours.</p>
-   ${STORE.tacCamp===c.id?(un?`<p style="margin-top:8px"><b>${un} photo${un>1?'s':''} without a tag</b> — tap them below to say what they are.</p>`:'')
+   ${STORE.tacCamp===c.id?(un?`<p style="margin-top:8px"><b>${un.toLocaleString()} photo${un>1?'s':''} waiting for a tag</b>${TACAI?' — the AI is working through them.':' — the AI tags them on its next run.'}</p>`:'')
      :`<button class="btn cu" data-act="tacUseCamp" style="margin-top:10px">Show Tactacam photos in ${esc(c.name)}</button>${tacCamp()?`<p class="hint">Currently showing in ${esc(tacCamp().name)}.</p>`:''}`}</div>`;
 }
 
@@ -1933,7 +1952,9 @@ const A={
   delCam:el=>{const c=camp(),k=c.cameras.find(x=>x.id===el.dataset.id);dlg.close();confirmDialog(`Remove ${k.name}?`,'Its photos and detections stay in the records.','Remove',()=>{c.cameras=c.cameras.filter(x=>x!==k);c.stands.forEach(s=>{if(s.cameraId===k.id)s.cameraId=null})})},
   tacUseCamp:()=>{STORE.tacCamp=camp().id;applyTacSync();save();render();toast('Tactacam photos now show in this camp')},
   tacPhoto:el=>{const c=camp();tacPhotoDialog(c,c.records.find(r=>r.id===el.dataset.id))},
-  tacTagOne:el=>{tacSetTag(el.dataset.id,el.dataset.t);const c=camp();dlg.close();render();const next=c.records.find(r=>r.src==='tactacam'&&r.species==='Untagged'&&r.thumb);toast('Tagged '+el.dataset.t);if(next)setTimeout(()=>tacPhotoDialog(c,next),250)},
+  tacF:el=>{UI.tacF=el.dataset.k;UI.tacN=24;render()},
+  tacMore:()=>{UI.tacN=(UI.tacN||24)+48;render()},
+  tacTagOne:el=>{tacSetTag(el.dataset.id,el.dataset.t);const c=camp();dlg.close();render();const f=UI.tacF||'all';const next=c.records.find(r=>r.src==='tactacam'&&r.thumb&&(f==='check'?r.check:r.species==='Untagged'));toast('Tagged '+el.dataset.t);if(next)setTimeout(()=>tacPhotoDialog(c,next),250)},
   mlStyle:el=>{UI.mapStyle=el.dataset.k;document.querySelectorAll('.lmseg button').forEach(b=>b.setAttribute('aria-pressed',b===el));const n=$('#tilenote');if(n)n.hidden=!UI.tilesBlocked;lmRebuild()},
   mlFit:()=>{const b=LM&&lmBounds(camp(),.08);if(b)LM.map.fitBounds(b,{padding:36,duration:RM()?0:800})},
   mlLocate:()=>{if(!navigator.geolocation)return toast('Location isn\'t available on this device');

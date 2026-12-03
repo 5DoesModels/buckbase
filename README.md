@@ -103,6 +103,10 @@ Pins saved in the Google Maps app (not My Maps) can be pasted one per line: `Big
 
 Each run commits only what changed, and Cloudflare Pages redeploys. Turn it off by setting `TACTACAM_SYNC` to anything else. Thumbnails add a few MB to the repo per week of photos; moving them to Cloudflare R2 is the next step if the repo grows too large.
 
+## Free AI photo tags
+
+`.github/workflows/tactacam-tag.yml` runs twice a day. It installs Google's open-source **SpeciesNet** (MegaDetector + a species classifier, Apache-2.0) on GitHub's runner, tags the thumbnails it hasn't seen (Deer, Hog, Turkey, People, Empty…, with counts), and writes `data/tactacam/ai.json`. Nothing is sent to a paid service. Unsure results show as **Check these** in Wildlife → Cameras; any tag can be fixed with one tap. Set the repo variable `TACTACAM_TAGS` to `off` to stop it; `TAG_REGION` (default `LA`) sets the state for the species list. Expect ~3–5 s per photo on the free runner. Buck vs doe is not part of this model.
+
 ## Season dates
 
 The calendar is pre-filled with the LDWF 2026–27 dates for **Deer Area 6** (all of West Feliciana Parish). Check the official pamphlet each year — either-sex vs. bucks-only days and CWD-zone seasons depend on location.
