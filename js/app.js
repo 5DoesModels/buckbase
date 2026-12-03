@@ -1203,7 +1203,7 @@ function tacSyncCard(c){
     <p class="mut" style="margin-top:6px">Once BuckBase is on GitHub + Cloudflare, a scheduled job can pull every new REVEAL photo, its tags, the weather Tactacam recorded and each camera's battery and signal — no saving photos by hand. Setup steps are in README.md under “Tactacam sync”.</p></div>`;
   const n=TACSYNC.photos.length,un=c&&c.id===STORE.tacCamp?c.records.filter(r=>r.src==='tactacam'&&r.species==='Untagged'&&r.thumb).length:0;
   return `<div class="card import"><div class="row sp nw"><h2>Synced from Tactacam</h2>${stat('ok','Updated '+fAgo(Date.parse(TACSYNC.updated)))}</div>
-   <p class="mut" style="margin-top:6px">${n.toLocaleString()} photos from ${TACSYNC.cameras.length} cameras. New photos arrive every few hours.</p>
+   <p class="mut" style="margin-top:6px">${n.toLocaleString()} photos from ${TACSYNC.cameras.length} cameras. Your cameras send photos twice a day; they show up here by about 7 AM and 8 PM.</p>
    ${STORE.tacCamp===c.id?(un?`<p style="margin-top:8px"><b>${un.toLocaleString()} photo${un>1?'s':''} waiting for a tag</b>${TACAI?' — the AI is working through them.':' — the AI tags them on its next run.'}</p>`:'')
      :`<button class="btn cu" data-act="tacUseCamp" style="margin-top:10px">Show Tactacam photos in ${esc(c.name)}</button>${tacCamp()?`<p class="hint">Currently showing in ${esc(tacCamp().name)}.</p>`:''}`}</div>`;
 }

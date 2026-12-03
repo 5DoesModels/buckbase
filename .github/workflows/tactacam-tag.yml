@@ -1,11 +1,12 @@
 # Free AI tags for Tactacam photos: SpeciesNet (Google, open source: MegaDetector + species classifier)
 # runs on GitHub's runner over the thumbnails and writes data/tactacam/ai.json. No paid services.
-# Runs twice a day (and can be run by hand). Uses about 10–20 runner minutes a day once caught up.
+# Runs after each camera sync (twice a day) and can be run by hand. Uses about 10–20 runner minutes a day once caught up.
 name: Tactacam tags
 
 on:
-  schedule:
-    - cron: "41 11,23 * * *"     # ~5:40 AM and 5:40 PM Central
+  workflow_run:                  # right after each camera sync finishes
+    workflows: ["Tactacam sync"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       max:
@@ -22,7 +23,7 @@ concurrency:
 
 jobs:
   tag:
-    if: vars.TACTACAM_SYNC == 'on' && vars.TACTACAM_TAGS != 'off'
+    if: vars.TACTACAM_SYNC == 'on' && vars.TACTACAM_TAGS != 'off' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
