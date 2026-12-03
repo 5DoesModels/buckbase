@@ -1,0 +1,86 @@
+# Pulls Tactacam REVEAL photos, tags, weather and camera status into data/tactacam/
+# using reveal_cli (unofficial, PolyForm Noncommercial — personal camp use only).
+# Turned OFF until you set the repository variable TACTACAM_SYNC to "on" — do that only
+# after the site is behind Cloudflare Access, because data/tactacam/ is published with the site.
+name: Tactacam sync
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"        # every 3 hours
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "First run: pull photos taken on or after this day (YYYY-MM-DD)"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tactacam-sync
+  cancel-in-progress: false
+
+env:
+  TZ: America/Chicago
+  REVEAL_CLI_REF: 6c0f235fb99e66ed12a8b66b8b1940df3bef0835   # pinned; update deliberately
+  REVEAL_TOKEN_FILE: /tmp/reveal/tokens.json
+
+jobs:
+  sync:
+    if: vars.TACTACAM_SYNC == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install reveal_cli (pinned) and Pillow
+        run: pip install "reveal-cli @ git+https://github.com/jrprice78/reveal_cli.git@${REVEAL_CLI_REF}" "pillow>=10"
+
+      - name: Sign in to Reveal
+        env:
+          REVEAL_EMAIL: ${{ secrets.REVEAL_EMAIL }}
+          REVEAL_PASSWORD: ${{ secrets.REVEAL_PASSWORD }}
+        run: |
+          mkdir -p /tmp/reveal
+          python -c "import os, reveal; reveal.login(os.environ['REVEAL_EMAIL'], os.environ['REVEAL_PASSWORD'])" > /dev/null
+
+      - name: Work out the date window
+        id: win
+        run: |
+          START="${{ inputs.from }}"
+          if [ -z "$START" ]; then START="${{ vars.TACTACAM_START }}"; fi
+          if [ -z "$START" ]; then START="$(date -d '-14 days' +%F)"; fi
+          if [ -f data/tactacam/sync.json ]; then EXPORT_FROM="10d"; else EXPORT_FROM="$START"; fi
+          echo "start=$START" >> "$GITHUB_OUTPUT"
+          echo "export_from=$EXPORT_FROM" >> "$GITHUB_OUTPUT"
+
+      - name: Camera status (battery, signal, SD card, last check-in)
+        run: |
+          mkdir -p raw
+          reveal --client ios status --json > raw/status.json
+
+      - name: Photo details, tags and weather
+        run: reveal --client ios export --from "${{ steps.win.outputs.export_from }}" --format json --out raw/export.json
+
+      - name: Download new photos
+        run: |
+          mkdir -p raw/dl data/tactacam/state
+          cp data/tactacam/state/.reveal-state.json raw/dl/ 2>/dev/null || true
+          reveal --client ios download --new --from "${{ steps.win.outputs.start }}" --out raw/dl || [ $? -eq 2 ]
+          cp raw/dl/.reveal-state.json data/tactacam/state/ 2>/dev/null || true
+
+      - name: Build BuckBase data (small thumbnails, no GPS)
+        run: python tools/tactacam_build.py --raw raw --out data/tactacam --keep-days "${{ vars.TACTACAM_KEEP_DAYS || 120 }}"
+
+      - name: Commit
+        run: |
+          git config user.name "buckbase-sync"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/tactacam
+          if git diff --cached --quiet; then echo "Nothing new."; exit 0; fi
+          git commit -m "Tactacam sync $(date '+%Y-%m-%d %H:%M')"
+          git push

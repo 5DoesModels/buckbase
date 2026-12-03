@@ -1,0 +1,1676 @@
+/* BuckBase app — routes, views, actions. */
+'use strict';
+{
+STORE=loadStore();
+const UI={pickYmd:null,pickSes:null,wx:{mode:'demo',dir:'N',spd:6,gust:10,shiftDir:'',shiftAt:''},homeKey:null,wl:'observed',layers:{stands:true,feeders:true,cameras:true,creek:true,routes:true,avail:true},q:'',tier:'All',jf:'All'};
+const $=s=>document.querySelector(s);
+const camp=()=>STORE.camps.find(c=>c.id===STORE.campId);
+const now=()=>Date.now();
+const save=()=>persist();
+const wxFor=c=>c.demo&&UI.wx.mode==='demo'?{mode:'demo'}:{...UI.wx,mode:'manual'};
+const standById=(c,id)=>c.stands.find(s=>s.id===id);
+const can=(c,what)=>c.role==='Admin'||what==='member';
+
+/* ---------- theme ---------- */
+function applyTheme(){const t=STORE.prefs.theme;if(t==='system')document.documentElement.removeAttribute('data-theme');else document.documentElement.dataset.theme=t}
+
+/* ---------- session helpers ---------- */
+function nextSession(c){
+  const t=now(),today=ymdOf(t,c.tz);
+  if(t<sessionWindow(c,today,'AM').end)return {ymd:today,ses:'AM'};
+  if(t<sessionWindow(c,today,'PM').end)return {ymd:today,ses:'PM'};
+  return {ymd:addDays(today,1),ses:'AM'};
+}
+function sesLabel(c,ymd,ses){const today=ymdOf(now(),c.tz);const d=ymd===today?'Today':ymd===addDays(today,1)?'Tomorrow':fDay(atLocal(ymd,'12:00',c.tz),c.tz);return `${d} ${ses==='AM'?'morning':'evening'}`}
+
+/* ---------- shell ---------- */
+const NAV=[['home','Home',I.home],['stands','Stands',I.stand],['pick','Pick stand',I.pick],['wildlife','Wildlife',I.wild]];
+const NAV1=[['wanted','Wanted board',I.wanted],['fame','Hall of Fame',I.trophy],['plans','Saved hunts',I.plans],['draw','Stand draw',I.chip],['calendar','Season calendar',I.cal],['kills','Kills',I.target]];
+const NAV2=[['map','Property map',I.map],['cameras','Cameras',I.cam],['creek','Creek crossing',I.creek],['journal','Field journal',I.book]];
+const NAV3=[['history','Camp history',I.hist],['families','Families',I.users],['manage','Camp management',I.gear],['projects','Projects',I.tool],['feeders','Feeders',I.feeder],['sources','Data & integrations',I.plug]];
+function shell(route,inner){
+  const c=camp();const r=route.split('-')[0];
+  const cur=k=>k===r||(k==='stands'&&r==='stand')?'aria-current="page"':'';
+  const railLink=([k,l,ic])=>`<a href="#${k}" ${cur(k)}>${ic}${l}</a>`;
+  const inMore=!NAV.some(n=>n[0]===r);
+  return `<header class="top"><div class="topin"><a class="mark" href="#home" aria-label="BuckBase home">${logo()}<span>Buck<b>Base</b></span></a>
+    <button class="campsw" data-act="go" data-h="camps" aria-label="Switch camp, current: ${esc(c.name)}">${I.map}<span>${esc(c.name)}</span></button></div>
+</header>
+
+  <div class="shell"><nav class="rail" aria-label="Main">${NAV.map(railLink).join('')}<div class="grp">Hunting</div>${NAV1.map(railLink).join('')}<div class="grp">Property</div>${NAV2.map(railLink).join('')}<div class="grp">Camp</div>${NAV3.map(railLink).join('')}</nav>
+  <main id="main" tabindex="-1">${inner}<p class="foot">BuckBase v0.11 · saved in this browser · <a href="#sources">Data & integrations</a></p></main></div>
+  <nav class="tabbar" aria-label="Main">${NAV.map(([k,l,ic])=>`<a href="#${k}" class="${k==='pick'?'pick':''}" ${cur(k)}>${ic}<span>${l==='Pick stand'?'Pick':l}</span></a>`).join('')}<a href="#more" ${inMore?'aria-current="page"':''}>${I.more}<span>More</span></a></nav>`;
+}
+const head=(title,sub,backH,backL)=>`<div class="pagehead">${backH?`<a class="back" href="#${backH}">${I.back}${esc(backL)}</a>`:''}<h1>${esc(title)}</h1>${sub?`<p>${sub}</p>`:''}</div>`;
+const why=list=>list.length?`<ul class="why">${list.map(([k,t])=>`<li style="color:var(--${k==='ok'?'ok':k==='bad'?'bad':k==='warn'?'warn':'unk'})">${SI[k]}<span style="color:var(--ink)">${esc(t)}</span></li>`).join('')}</ul>`:'';
+
+/* ============ LOGIN ============ */
+function vLogin(){
+  return `<div class="login"><div class="art"><canvas class="wind" data-deg="315" data-mph="7" aria-hidden="true"></canvas>${instrument()}</div><div class="form">
+  <a class="mark" href="#login" style="margin-bottom:28px">${logo()}<span>Buck<b>Base</b></span></a>
+  <h1>Decide where to hunt before you leave camp.</h1>
+  <p class="mut" style="margin:12px 0 24px">Stand picks built from your wind, your access and your own camp's history.</p>
+  <form id="loginform" novalidate><label for="em">Email</label><input id="em" type="email" autocomplete="email" disabled placeholder="Sign-in is not built yet">
+  <label for="pw">Password</label><input id="pw" type="password" disabled placeholder="—">
+  <button class="btn big" type="button" disabled style="margin-top:16px">Sign in</button></form>
+  <div class="status s-unk" style="margin:20px 0">${SI.unk}<div><b>Prototype — no accounts yet</b><span class="sm">Secure sign-in arrives with the shared backend. The demo below creates no account and sends nothing anywhere.</span></div></div>
+  <button class="btn big cu" data-act="demoLogin">Open the demo camp</button></div></div>`;
+}
+
+/* ============ MY CAMPS ============ */
+function vCamps(){
+  return `<header class="top"><div class="topin"><a class="mark" href="#camps">${logo()}<span>Buck<b>Base</b></span></a><button class="campsw" data-act="signout">Sign out</button></div></header>
+  <main style="max-width:760px">${head('My camps','Choose a property. Each camp keeps its own stands, members, records and settings.')}
+  <div class="list">${STORE.camps.map(c=>`<a class="li" href="#home" data-act="openCamp" data-id="${esc(c.id)}"><div class="grow"><h2>${esc(c.name)}</h2><div class="mut">${esc(c.place||'No location set')}</div>
+   <div class="row" style="margin-top:6px"><span class="sm mut">${(c.species||[]).join(' · ')}</span><span class="sm mut">${c.stands.length} stands · ${c.members.length} member${c.members.length===1?'':'s'} · ${esc(c.role)}</span></div></div><span class="chev">${I.chev}</span></a>`).join('')}</div>
+  <div class="row" style="margin-top:16px"><button class="btn pri grow" data-act="createCamp">${I.plus}Create a camp</button><button class="btn grow" data-act="joinCamp">Join with invite code</button></div>
+  <p class="foot">Camps are kept in this browser only. Sharing a camp with other members needs the shared database (see Data & integrations).</p></main>`;
+}
+
+/* ============ HOME (hunt-first) ============ */
+function vHome(){
+  const c=camp();const ns=nextSession(c);
+  const key=UI.homeKey||ns;const {ymd,ses}=key;
+  const R=rankStands(c,ymd,ses,wxFor(c));
+  const W=R.w,dl=W.dl,cs=R.crossing;
+  const today=ymdOf(now(),c.tz);
+  const opts=[[today,'AM'],[today,'PM'],[addDays(today,1),'AM'],[addDays(today,1),'PM']].filter(([y,s])=>sessionWindow(c,y,s).end>now()).slice(0,3);
+  const pending=c.plans.filter(p=>!p.done&&atLocal(p.ymd,p.end,c.tz)<now());
+  const upcoming=c.plans.filter(p=>!p.done&&atLocal(p.ymd,p.end,c.tz)>=now()).sort((a,b)=>atLocal(a.ymd,a.brief,c.tz)-atLocal(b.ymd,b.brief,c.tz));
+  const top=R.rec.slice(0,3);
+  const recent=c.records.filter(r=>r.kind==='camera'&&r.species==='Deer'||r.kind==='sit'&&r.deer>0).slice(0,4);
+  const alerts=homeAlerts(c,R,upcoming);
+  return shell('home',`
+  ${pending.map(p=>`<div class="card pulse" style="margin-bottom:16px;border:2px solid var(--cu)"><div class="row sp nw"><div><h2>How was your hunt?</h2><p class="mut">${esc(sesLabel(c,p.ymd,p.session))} · ${p.standIds.map(id=>esc(standById(c,id)?.name||'Removed stand')).join(', ')}</p></div></div>
+   <div class="row" style="margin-top:12px"><button class="btn cu grow" data-act="checkin" data-id="${p.id}">Log it — 20 seconds</button><button class="btn" data-act="skipCheckin" data-id="${p.id}">Later</button></div></div>`).join('')}
+  <section class="hero" aria-labelledby="hh">${R.wind?`<canvas class="wind" data-deg="${Math.round(R.wind.deg)}" data-mph="${R.wind.spd}" aria-hidden="true"></canvas>`:''}
+    <div class="row sp"><h2 id="hh" style="font-size:clamp(24px,5vw,32px)">${esc(sesLabel(c,ymd,ses))}</h2>${c.demo?prov('fcst'):R.wind?prov('manual'):prov('off','Forecast not connected')}</div>
+    <div class="seg" role="group" aria-label="Session" style="margin-top:12px">${opts.map(([y,s])=>`<button data-act="homeSes" data-y="${y}" data-s="${s}" aria-pressed="${y===ymd&&s===ses}">${y===today?'Today':'Tomorrow'} ${s}</button>`).join('')}</div>
+    <div class="herogrid"><div>
+      ${R.wind?`<div class="row nw" style="gap:14px"><span class="sway" style="color:var(--onslate)">${windArrow(R.wind.deg,54)}</span><div><div class="num n1">${R.wind.dir} ${R.wind.spd}<span style="font-size:.45em;font-weight:700"> mph</span></div>
+        <div class="mut">Gusts to ${R.wind.gust}${R.wind.shift?` · shifts ${R.wind.shift.from} → ${R.wind.shift.to}`:' · steady'}${R.wind.pop!=null?` · rain ${R.wind.pop}%`:''}</div></div></div>
+        <div style="margin-top:14px">${windStrip(R.hrs,c)}</div>`
+      :`<p class="num n2">Wind unknown</p><p class="mut" style="margin-top:6px">No forecast is connected for this camp. Enter the expected wind in the stand picker.</p>`}
+      <div class="daylight"><div>${ses==='AM'?'First light':'Sunset'}<b>${fTime(ses==='AM'?dl.firstLight:dl.set,c.tz)}</b></div><div>Legal ${ses==='AM'?'start':'end'}*<b>${fTime(ses==='AM'?dl.legalStart:dl.legalEnd,c.tz)}</b></div><div>${ses==='AM'?'Sunrise':'Last light'}<b>${fTime(ses==='AM'?dl.rise:dl.lastLight,c.tz)}</b></div></div>
+      <p class="sm mut" style="margin-top:8px">${prov('comp','Calculated from sun position')} *Louisiana rule: ½ hour before sunrise to ½ hour after sunset. Confirm current LDWF rules.</p>
+    </div><div>
+      <div class="row sp"><h3>Top picks</h3><span class="sm mut">fit score, not odds</span></div>
+      ${top.length&&R.wind?top.map((x,i)=>`<a class="toppick" href="#stand-${esc(x.stand.id)}"><span class="rank">${i+1}</span><div class="grow"><b>${esc(x.stand.name)}</b><div class="sm mut">${esc((x.reasons[0]||['',''])[1])+(x.flags.length?` · ${x.flags.length} caution${x.flags.length>1?'s':''}`:'')}</div></div><div class="fit"><b data-count="${x.fit}">${x.fit}</b><small class="mut">/100</small></div></a>`).join('')
+        :`<p class="mut" style="padding:12px 0">Picks need a wind direction.</p>`}
+      <a class="btn big cu" href="#pick" data-act="pickFrom" data-y="${ymd}" data-s="${ses}" style="margin-top:12px">${I.pick}Pick my stand</a>
+    </div></div>
+  </section>
+
+  ${homeStands(c)}
+  ${(c.wanted||[]).some(w=>w.status==='Wanted')?`<section class="sec"><div class="sech"><h2>Wanted</h2><a href="#wanted">Board</a></div><div class="wstripx">${c.wanted.filter(w=>w.status==='Wanted').map((w,i)=>wPoster(c,w,i)).join('')}</div></section>`:''}
+  ${homeComing(c)}
+  <section class="sec"><div class="sech"><h2>Creek crossing</h2><a href="#creek">Report or view</a></div>
+    ${statusBox(cs.code,cs.label,cs.detail)}<p class="sm mut" style="margin-top:6px">A member's report, not a safety guarantee. ${c.stands.filter(s=>s.crossing).length} stands need this crossing.</p></section>
+
+  ${alerts.length?`<section class="sec"><div class="sech"><h2>Alerts</h2></div><div class="list">${alerts.map(([k,t,h])=>`<${h?`a href="#${h}"`:'div'} class="li"><span style="color:var(--${k==='warn'?'warn':k==='bad'?'bad':'unk'})">${SI[k]}</span><span class="grow">${esc(t)}</span>${h?`<span class="chev">${I.chev}</span>`:''}</${h?'a':'div'}>`).join('')}</div></section>`:''}
+
+  <section class="sec"><div class="sech"><h2>Saved hunts</h2><a href="#plans">All plans</a></div>
+    ${upcoming.length?`<div class="list">${upcoming.slice(0,2).map(p=>planRow(c,p)).join('')}</div>`:`<div class="empty">No upcoming plans. Save stands from the picker and BuckBase will brief you before the hunt.</div>`}</section>
+
+  <section class="sec"><div class="sech"><h2>Recent deer activity</h2><a href="#wildlife">Wildlife</a></div>
+    ${recent.length?`<div class="list">${recent.map(r=>activityRow(c,r)).join('')}</div>`:`<div class="empty">No observations yet.</div>`}
+    <p class="sm mut" style="margin-top:6px">Where deer were — not where they are now.</p></section>
+
+  <section class="sec"><div class="tiles"><a class="tile" href="#wanted">${I.wanted}Wanted</a><a class="tile" href="#fame">${I.trophy}Hall of Fame</a><a class="tile" href="#draw">${I.chip}Stand draw</a><a class="tile" href="#calendar">${I.cal}Calendar</a>
+    <a class="tile" href="#kills">${I.target}Kills</a><a class="tile" href="#projects">${I.tool}Projects</a><a class="tile" href="#map">${I.map}Map</a><a class="tile" href="#history">${I.hist}History</a></div>
+    <a class="li" href="#manage" style="margin-top:14px;border:1px solid var(--line);border-radius:var(--r);background:var(--surf)"><span class="mut">${I.gear}</span><span class="grow">Camp management <span class="mut sm">· feeders, projects, members</span></span><span class="chev">${I.chev}</span></a></section>`);
+}
+function homeAlerts(c,R,upcoming){
+  const a=[];
+  if(R.wind&&R.wind.shift)a.push(['warn',`Wind shifts ${R.wind.shift.from} → ${R.wind.shift.to} during this hunt`,'pick']);
+  if(R.wind&&R.wind.pop>=50)a.push(['warn',`Rain chance ${R.wind.pop}% during this hunt`,null]);
+  const cs=R.crossing;if(cs.code!=='ok'||cs.stale)a.push([cs.code==='bad'?'bad':'unk',`Creek crossing ${cs.code==='unk'?'status unknown':cs.stale?'not verified today':cs.label.toLowerCase()}`,'creek']);
+  for(const p of upcoming){const b=briefing(c,p,wxFor(c));for(const ch of b.changes)a.push(['warn',`${sesLabel(c,p.ymd,p.session)} plan: ${ch}`,'plans'])}
+  const off=c.cameras.filter(x=>x.status==='Offline');if(off.length)a.push(['unk',`${off.length} camera${off.length>1?'s':''} offline (${off.map(x=>x.name).join(', ')})`,'cameras']);
+  return a.slice(0,5);
+}
+function activityRow(c,r){
+  const s=standById(c,r.standId);
+  const what=r.kind==='camera'?`${r.count>1?r.count+' ':''}${r.sex?r.sex.toLowerCase()+(r.count>1?'s':''):'deer'} on ${c.cameras.find(x=>x.id===r.cameraId)?.name||'camera'}`:`${r.deer} deer seen from the stand (${r.bucks} buck${r.bucks===1?'':'s'})`;
+  return `<a class="li" href="#stand-${esc(r.standId)}"><div class="grow"><b>${esc(s?.name||'Unknown stand')}</b> <span class="mut sm">· ${esc(fAgo(r.t))}</span><div class="sm">${esc(what)}${r.buckName?' · '+esc(r.buckName):''}</div></div>${srcChip(r)}</a>`;
+}
+
+/* ============ STAND PICKER ============ */
+function vPick(){
+  const c=camp();const ns=nextSession(c);UI.pickYmd=UI.pickYmd||ns.ymd;UI.pickSes=UI.pickSes||ns.ses;
+  if(!c.demo)UI.wx.mode=UI.wx.mode==='demo'?'manual':UI.wx.mode;
+  const R=rankStands(c,UI.pickYmd,UI.pickSes,wxFor(c));
+  const today=ymdOf(now(),c.tz);const days=Array.from({length:7},(_,i)=>addDays(today,i));
+  const sl=c.shortlist;
+  const card=(x,i,grp)=>{const s=x.stand,saved=sl.includes(s.id);
+    return `<article class="res ${grp==='rec'&&i===0?'top1':''}"><div class="resh"><span class="rank num n2">${grp==='rec'?i+1:'–'}</span><div class="grow">
+      <div class="row sp nw"><h3 style="font-size:20px">${esc(s.name)}</h3>${x.fit!=null&&!x.excluded?`<div class="fit"><b data-count="${x.fit}">${x.fit}</b><small class="mut">fit /100</small></div>`:''}</div>
+      <div class="sm mut">Tier ${esc(s.tier)} · ${esc(s.type)} · ${s.travel} min from camp${s.crossing?' · crosses creek':''}</div>
+      ${x.excluded?statusBox('bad','Not available',x.excluded):''}
+      ${x.fit!=null&&!x.excluded?`<div class="meter" aria-hidden="true"><i style="width:${x.fit}%"></i></div>`:''}
+      ${why([...x.reasons.slice(0,3),...x.flags])}
+      ${x.leave&&!x.excluded?`<p class="sm" style="margin-top:8px"><b>Leave camp by ${fTime(x.leave,c.tz)}</b> <span class="mut">to be settled at legal light</span></p>`:''}
+      ${R.hrs.length&&!x.excluded?`<details class="more"><summary>Hour by hour and score breakdown</summary>${windStrip(R.hrs,c,s)}
+        <div class="parts"><div>Wind<b>${x.parts.wind??'—'}/50</b></div><div>Tier<b>${x.parts.tier}/20</b></div><div>Activity<b>${x.parts.act}/20</b></div><div>Rest<b>${x.parts.rest}/10</b></div></div>${why(x.reasons.slice(3))}</details>`:''}
+      <div class="row" style="margin-top:12px"><button class="btn ${saved?'on':''}" data-act="toggleSave" data-id="${esc(s.id)}" aria-pressed="${saved}">${saved?I.saved+'Saved':I.save+'Save'}</button>
+      ${!x.excluded?`<button class="btn" data-act="reserve" data-id="${esc(s.id)}">${x.resv&&x.resv.by===c.me?'Release reservation':I.lock+'Reserve'}</button>`:''}<a class="btn ghost" href="#stand-${esc(s.id)}">Stand profile</a></div>
+    </div></div></article>`};
+  return shell('pick',`${head('Pick my stand','Ranked for one hunt using each stand\'s wind ratings, tier, recent activity, rest, access and availability.')}
+  <section class="card">
+    <label for="pday">Day</label><select id="pday" data-act="pickDay">${days.map(d=>`<option value="${d}" ${d===UI.pickYmd?'selected':''}>${d===today?'Today':d===days[1]?'Tomorrow':''} ${esc(fDay(atLocal(d,'12:00',c.tz),c.tz))}</option>`).join('')}</select>
+    <label>Session</label><div class="seg" role="group" aria-label="Session">${['AM','PM'].map(s=>`<button data-act="pickSes" data-s="${s}" aria-pressed="${UI.pickSes===s}">${s==='AM'?'Morning':'Evening'}</button>`).join('')}</div>
+    <label>Wind source</label><div class="seg" role="group" aria-label="Wind source">
+      ${c.demo?`<button data-act="wxMode" data-m="demo" aria-pressed="${UI.wx.mode==='demo'}">Sample forecast</button>`:`<button disabled aria-disabled="true" title="No forecast integration yet">Live forecast (not connected)</button>`}
+      <button data-act="wxMode" data-m="manual" aria-pressed="${UI.wx.mode!=='demo'||!c.demo}">Enter it myself</button></div>
+    ${UI.wx.mode!=='demo'||!c.demo?`<div class="f3"><div><label for="mdir">From</label><select id="mdir" data-act="wxIn" data-k="dir">${DIRS.map(d=>`<option ${d===UI.wx.dir?'selected':''}>${d}</option>`).join('')}</select></div>
+      <div><label for="mspd">Speed mph</label><input id="mspd" type="number" inputmode="numeric" min="0" max="60" value="${esc(UI.wx.spd)}" data-act="wxIn" data-k="spd"></div>
+      <div><label for="mgust">Gusts mph</label><input id="mgust" type="number" inputmode="numeric" min="0" max="80" value="${esc(UI.wx.gust)}" data-act="wxIn" data-k="gust"></div></div>
+      <div class="f2"><div><label for="msd">Shifts to (optional)</label><select id="msd" data-act="wxIn" data-k="shiftDir"><option value="">No shift</option>${DIRS.map(d=>`<option ${d===UI.wx.shiftDir?'selected':''}>${d}</option>`).join('')}</select></div>
+      <div><label for="msa">At</label><input id="msa" type="time" value="${esc(UI.wx.shiftAt)}" data-act="wxIn" data-k="shiftAt"></div></div>`:''}
+    <div class="row" style="margin-top:14px">${R.wind?`<b>${R.wind.dir} ${R.wind.spd} mph</b><span class="mut">gusts ${R.wind.gust}${R.wind.shift?` · shifts ${R.wind.shift.from}→${R.wind.shift.to}`:''}</span>`:'<b>No wind entered</b>'}${c.demo&&UI.wx.mode==='demo'?prov('fcst'):prov('manual')}</div>
+    <p class="sm mut" style="margin-top:6px">Window ${fTime(R.w.start,c.tz)}–${fTime(R.w.end,c.tz)}. Wind is the direction it blows from.</p>
+  </section>
+  <details class="more card" style="margin-top:12px"><summary>How the fit score works</summary><div class="sm">
+    <p>The fit score (0–100) ranks stands for this hunt. <b>It is not a probability of seeing deer.</b></p>
+    <p style="margin-top:8px"><b>First, hard rules:</b> stands that need an impassable crossing, are reserved by someone else, or are marked unsafe are listed as unavailable. Stands whose wind rating is poor for most of the window are listed separately.</p>
+    <p style="margin-top:8px"><b>Then points:</b> Wind 50 (average of each hour's rating for this stand: Best 3, Good 2, Poor 1, Avoid 0) · Tier 20 (A 20, B 13, C 6) · Recent activity 20 (deer per sit over 30 days and camera deer detections per day of uptime, each compared with the camp average; neutral 10 when there is too little data) · Rest 10 (minus 5 per sit in the last 3 days).</p>
+    <p style="margin-top:8px">Unknown crossings and unverified reports are flagged, never hidden.</p></div></details>
+  <section class="sec"><div class="sech"><h2>Recommended · ${R.rec.length}</h2></div>${R.rec.map((x,i)=>card(x,i,'rec')).join('')||'<div class="empty">No stands suit this wind.</div>'}</section>
+  ${R.poor.length?`<section class="sec"><div class="sech"><h2>Poor wind today · ${R.poor.length}</h2></div><details class="more"><summary>Show ${R.poor.length} stands</summary>${R.poor.map((x,i)=>card(x,i,'poor')).join('')}</details></section>`:''}
+  ${R.unavailable.length?`<section class="sec"><div class="sech"><h2>Unavailable · ${R.unavailable.length}</h2></div>${R.unavailable.map((x,i)=>card(x,i,'un')).join('')}</section>`:''}
+  ${sl.length?`<div class="stickybar"><span class="grow"><b>${sl.length} saved</b> <span class="mut sm">${sl.map(id=>esc(standById(c,id)?.name)).join(', ')}</span></span><button class="btn cu" data-act="newPlan">Monitor these</button></div>`:''}`);
+}
+
+/* ============ SAVED HUNTS ============ */
+function planRow(c,p){
+  const b=briefing(c,p,wxFor(c));
+  return `<a class="li" href="#plans"><div class="grow"><b>${esc(sesLabel(c,p.ymd,p.session))}</b>${b.changes.length?' '+stat('warn','Changed'):''}<div class="sm">${b.cands.map(x=>`${esc(x.stand.name)}${x.excluded?' (unavailable)':''}`).join(' · ')}</div>
+   <div class="sm mut">Best now: ${esc(b.best?.stand.name||'none suitable')} · briefing ${esc(p.brief)}</div></div><span class="chev">${I.chev}</span></a>`;
+}
+function vPlans(){
+  const c=camp();const t=now();
+  const up=c.plans.filter(p=>!p.done&&atLocal(p.ymd,p.end,c.tz)>=t);
+  const due=c.plans.filter(p=>!p.done&&atLocal(p.ymd,p.end,c.tz)<t);
+  const past=c.plans.filter(p=>p.done);
+  const pc=p=>{const b=briefing(c,p,wxFor(c));const W=b.R;
+    return `<article class="card" style="margin-bottom:14px"><div class="row sp"><div><h2>${esc(sesLabel(c,p.ymd,p.session))}</h2><div class="sm mut">${esc(fDayLong(atLocal(p.ymd,'12:00',c.tz),c.tz))}</div></div>${srcChip(p)}</div>
+     <div class="list" style="margin-top:12px">${b.cands.map(x=>`<a class="li" href="#stand-${esc(x.stand.id)}"><div class="grow"><b>${esc(x.stand.name)}</b>${x===b.best?' '+stat('ok','Best now'):''}<div class="sm mut">${x.excluded?esc(x.excluded):x.windAvg!=null&&x.windAvg<1.5?'Poor wind for this hunt':esc((x.reasons[0]||['',''])[1])}</div></div>${x.fit!=null&&!x.excluded?`<div class="fit"><b>${x.fit}</b><small class="mut">fit</small></div>`:''}</a>`).join('')}</div>
+     ${b.changes.length?`<div style="margin-top:12px">${b.changes.map(ch=>statusBox('warn','Changed since you saved',ch)).join('')}</div>`:p.snapshot?`<p class="sm mut" style="margin-top:10px">${SI.ok} No meaningful change since saved ${esc(fAgo(p.snapshot.at))}.</p>`:''}
+     <dl class="kv" style="margin-top:14px"><dt>Briefing</dt><dd>${esc(p.brief)}</dd><dt>Leave camp</dt><dd>${esc(p.depart||'—')}</dd><dt>Done by</dt><dd>${esc(p.end)}</dd><dt>Notify</dt><dd>${Object.entries(p.notify).filter(e=>e[1]).map(e=>({briefing:'Briefing',changes:'Meaningful changes',depart:'Departure reminder',checkin:'Post-hunt check-in'})[e[0]]).join(', ')||'Off'}</dd></dl>
+     <p class="sm" style="margin-top:8px">${stat('unk','Push not connected')} <span class="mut">Nothing is sent yet; preview shows what would be.</span></p>
+     <div class="row" style="margin-top:12px"><button class="btn pri grow" data-act="preview" data-id="${p.id}">${I.bell}Preview briefing</button><button class="btn" data-act="editPlan" data-id="${p.id}">Edit</button><button class="btn" data-act="checkin" data-id="${p.id}">Check in</button><button class="btn ghost" data-act="delPlan" data-id="${p.id}">Delete</button></div></article>`};
+  return shell('plans',`${head('Saved hunts','Save several candidate stands the night before. BuckBase re-checks them and flags meaningful changes. Saving is not reserving.')}
+  <a class="btn cu" href="#pick">${I.plus}Plan a hunt</a>
+  ${due.length?`<section class="sec"><div class="sech"><h2>Waiting for check-in</h2></div>${due.map(p=>`<div class="card" style="margin-bottom:10px"><div class="row sp"><div><b>${esc(sesLabel(c,p.ymd,p.session))}</b><div class="sm mut">${p.standIds.map(id=>esc(standById(c,id)?.name||'Removed')).join(', ')}</div></div><button class="btn cu" data-act="checkin" data-id="${p.id}">How was it?</button></div></div>`).join('')}</section>`:''}
+  <section class="sec"><div class="sech"><h2>Upcoming</h2></div>${up.map(pc).join('')||'<div class="empty">No upcoming hunts saved.</div>'}</section>
+  ${past.length?`<section class="sec"><div class="sech"><h2>Completed</h2></div><div class="list">${past.map(p=>`<div class="li"><div class="grow"><b>${esc(sesLabel(c,p.ymd,p.session))}</b><div class="sm mut">${esc(p.done.outcome)} · ${esc(standById(c,p.done.standId)?.name||'Other stand')}</div></div></div>`).join('')}</div></section>`:''}`);
+}
+
+/* ============ WILDLIFE ============ */
+function vWildlife(){
+  const c=camp();const t=now();const tab=UI.wl;
+  const segs=[['observed','Observed'],['historical','Historical'],['projected','Projected']];
+  let body='';
+  if(tab==='observed'){
+    const obs=c.records.filter(r=>(r.kind==='camera'||r.kind==='sit'&&r.deer>0||r.kind==='sighting')&&r.t>t-7*DAY);
+    const deerDet=obs.filter(r=>r.kind==='camera'&&r.species==='Deer');
+    const byStand={};for(const r of obs.filter(r=>r.species==='Deer'||r.kind!=='camera'))byStand[r.standId]=(byStand[r.standId]||0)+1;
+    const topS=Object.entries(byStand).sort((a,b)=>b[1]-a[1]).slice(0,6);const mx=Math.max(1,...topS.map(x=>x[1]));
+    body=`<p class="mut">Where deer were photographed or seen in the last 7 days. An old photo is not a current location.</p>
+    <div class="grid2" style="margin-top:14px"><div class="card"><div class="num n2">${deerDet.length}</div><div class="mut">deer camera detections</div><div class="sm mut">${deerDet.filter(r=>r.sex==='Buck').length} bucks · detections, not unique deer</div></div>
+     <div class="card"><div class="num n2">${obs.filter(r=>r.kind==='sit').reduce((a,r)=>a+r.deer,0)}</div><div class="mut">deer seen from stands</div><div class="sm mut">over ${c.records.filter(r=>r.kind==='sit'&&r.t>t-7*DAY).length} logged sits</div></div></div>
+    <section class="sec"><div class="sech"><h2>By stand · 7 days</h2></div><div class="bars">${topS.map(([id,n])=>`<div class="bar"><a href="#stand-${esc(id)}">${esc(standById(c,id)?.name||id)}</a><div class="tr"><i style="width:${100*n/mx}%"></i></div><span class="v">${n}</span></div>`).join('')||'<div class="empty">Nothing recorded.</div>'}</div>
+     <p class="sm mut" style="margin-top:8px">Raw counts favour stands with cameras and stands hunted more often.</p></section>
+    <section class="sec"><div class="sech"><h2>Latest</h2>${prov('demo')}</div><div class="list">${obs.slice(0,12).map(r=>activityRow(c,r)).join('')}</div></section>`;
+  }else if(tab==='historical'){
+    const since=t-30*DAY;const det=c.records.filter(r=>r.kind==='camera'&&r.species==='Deer'&&r.t>=since);
+    const hours=Array(24).fill(0);det.forEach(r=>hours[localHour(r.t,c.tz)]++);const hm=Math.max(1,...hours);
+    const dl=daylight(ymdOf(t,c.tz),c.lat,c.lon);const lh=[localHour(dl.legalStart,c.tz),localHour(dl.legalEnd,c.tz)];
+    const sits=c.records.filter(r=>r.kind==='sit'&&r.t>=t-45*DAY);
+    const per=c.stands.map(s=>{const m=sits.filter(r=>r.standId===s.id);return {s,n:m.length,d:sum(m.map(r=>r.deer)),dps:m.length?sum(m.map(r=>r.deer))/m.length:0}}).filter(x=>x.n).sort((a,b)=>b.dps-a.dps||b.n-a.n);
+    const pm=Math.max(.1,...per.map(x=>x.dps));
+    const wkN=Array(7).fill(0),wkD=Array(7).fill(0);for(let d=0;d<30;d++)wkN[weekdayOf(t-d*DAY,c.tz)]++;det.forEach(r=>wkD[weekdayOf(r.t,c.tz)]++);
+    const wk=wkD.map((v,i)=>v/Math.max(1,wkN[i]));const wm=Math.max(.1,...wk);
+    const byW={};sits.forEach(r=>{const k=r.wx?.dir||'?';(byW[k]=byW[k]||[]).push(r.deer)});
+    body=`<p class="mut">Where and when deer have appeared over time. Counts are corrected for effort where the data allows.</p>
+    <section class="sec"><div class="sech"><h2>Deer detections by hour · 30 days</h2>${prov('demo')}</div>
+     <div class="hours" role="img" aria-label="Deer detections by hour of day">${hours.map((v,h)=>`<i class="${h>=lh[0]&&h<=lh[1]?'':'dl'}" style="height:${100*v/hm}%" title="${h}:00 — ${v}"></i>`).join('')}</div>
+     <div class="hlab">${hours.map((_,h)=>`<span>${h%6===0?(h===0?'12a':h===12?'12p':h>12?h-12+'p':h+'a'):''}</span>`).join('')}</div>
+     <div class="legend"><span><i style="background:var(--ink)"></i>Within legal hours</span><span><i style="background:var(--cu)"></i>Outside legal hours</span></div>
+     <p class="sm mut" style="margin-top:6px">${det.length} detections from ${c.cameras.length} cameras. Cameras record all night; hunters do not — so these are not directly comparable to stand sightings.</p></section>
+    <section class="sec"><div class="sech"><h2>Deer seen per sit · 45 days</h2>${prov('demo')}</div><div class="bars">${per.slice(0,12).map(x=>`<div class="bar"><a href="#stand-${esc(x.s.id)}">${esc(x.s.name)}</a><div class="tr"><i class="${x.n<3?'lo':''}" style="width:${100*x.dps/pm}%"></i></div><span class="v">${x.dps.toFixed(1)} <span class="mut sm">(${x.n} sit${x.n>1?'s':''})</span></span></div>`).join('')}</div>
+     <div class="legend"><span><i style="background:var(--ink)"></i>3+ sits</span><span><i style="background:repeating-linear-gradient(90deg,var(--ink2) 0 3px,transparent 3px 6px)"></i>Under 3 sits — weak evidence</span></div></section>
+    <section class="sec"><div class="sech"><h2>Camera detections per day, by weekday</h2></div><div class="bars">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=>`<div class="bar"><span>${d}</span><div class="tr"><i style="width:${100*wk[i]/wm}%"></i></div><span class="v">${wk[i].toFixed(1)}</span></div>`).join('')}</div>
+     <p class="sm mut" style="margin-top:6px">Divided by how many of each weekday fell in the period.</p></section>
+    <section class="sec"><div class="sech"><h2>Deer per sit by wind</h2>${prov('demo','Demo wind history')}</div><div class="bars">${DIRS.map(d=>{const a=byW[d]||[];return `<div class="bar"><span>${d} <span class="mut sm">(${a.length})</span></span><div class="tr"><i class="${a.length<3?'lo':''}" style="width:${a.length?100*avg(a)/Math.max(.1,...DIRS.map(k=>avg(byW[k]||[]))):0}%"></i></div><span class="v">${a.length?avg(a).toFixed(1):'—'}</span></div>`}).join('')}</div></section>`;
+  }else{
+    const pats=buckPatterns(c);
+    body=`<p class="mut">Where deer may be active under similar conditions. Shown only when your own records repeat — never from generic folklore.</p>
+    ${statusBox('unk','Camp-wide projections: not enough evidence yet','Needs at least a full season of timestamped camera and sit records with matching weather history, plus camera uptime. Until then BuckBase shows observed and historical data only.')}
+    <section class="sec"><div class="sech"><h2>Recurring individual deer</h2>${prov('demo')}</div>
+    ${pats.map(p=>`<div class="card"><div class="row sp"><h3>${esc(p.name)}</h3>${p.level==='established'?stat('ok','Established pattern'):p.level==='candidate'?stat('warn','Possible pattern'):stat('unk','No pattern')}</div>
+      <div class="list" style="margin-top:10px">${p.ds.map(d=>`<div class="li"><span class="grow">${esc(fDT(d.t,c.tz))}</span><span class="mut sm">${esc(standById(c,d.standId)?.name||'')}</span></div>`).join('')}</div>
+      <p style="margin-top:10px">${p.rep?`${p.rep.length} detections share the same weekday and time (${esc(fDay(p.rep[0].t,c.tz).split(',')[0])}s around ${esc(fTime(p.rep[0].t,c.tz))}) across ${p.weeks} week${p.weeks>1?'s':''}. A pattern is marked established at 4+ repeats over 3+ weeks.`:'No repeat yet.'}</p>
+      <p class="sm mut" style="margin-top:6px">Identity is a member's judgment from photos; BuckBase does not identify individual deer automatically.</p></div>`).join('')||'<div class="empty">No individually identified deer yet.</div>'}</section>`;
+  }
+  return shell('wildlife',`${head('Where are the deer?','')}
+   <div class="seg" role="tablist" aria-label="Evidence type">${segs.map(([k,l])=>`<button role="tab" data-act="wl" data-k="${k}" aria-pressed="${tab===k}" aria-selected="${tab===k}">${l}</button>`).join('')}</div>
+   <div style="margin-top:16px">${body}</div>`);
+}
+
+/* ============ STAND PROFILE ============ */
+function vStand(id){
+  const c=camp();const s=standById(c,id);if(!s)return shell('stands',`${head('Stand not found','It may have been deleted.','stands','Stand directory')}`);
+  const ns=nextSession(c);const R=rankStands(c,ns.ymd,ns.ses,wxFor(c));const x=R.all.find(y=>y.stand.id===id);
+  const f=c.feeders.find(z=>z.id===s.feederId),cam=c.cameras.find(z=>z.id===s.cameraId),plot=c.plots.find(z=>z.id===s.plotId);
+  const recs=c.records.filter(r=>r.standId===id&&r.kind!=='camera').slice(0,8);
+  const camRecs=c.records.filter(r=>r.standId===id&&r.kind==='camera'&&r.species==='Deer'&&r.t>now()-14*DAY);
+  const saved=c.shortlist.includes(id);
+  const lbl=['Avoid','Poor','Good','Best'];
+  return shell('stand',`${head(s.name,`Tier ${esc(s.tier)} · ${esc(s.type)} · ${s.travel} min from camp${s.crossing?' · requires creek crossing':''}`,'stands','Stand directory')}
+  <div class="row">${srcChip(s)}${s.condition!=='Good'?stat(s.condition==='Unsafe'?'bad':'warn',s.condition):''}</div>
+  <div class="acts">
+    <button class="btn cu" data-act="logRec" data-k="harvest" data-id="${esc(id)}">${I.target}Add kill</button>
+    <button class="btn pri" data-act="logRec" data-k="sighting" data-id="${esc(id)}">${I.eye}Add sighting</button>
+    <button class="btn ${saved?'on':''}" data-act="toggleSave" data-id="${esc(id)}">${saved?I.saved+'Saved':I.save+'Save stand'}</button>
+    <button class="btn" data-act="editStand" data-id="${esc(id)}">${I.edit}Edit stand</button>
+    ${f?`<button class="btn" data-act="editFeeder" data-id="${esc(f.id)}">${I.feeder}Edit feeder</button>`:`<button class="btn" data-act="editFeeder" data-id="" data-stand="${esc(id)}">${I.feeder}Add feeder</button>`}
+    ${standLL(s)?`<a class="btn" href="${gmapsAt(standLL(s).lat,standLL(s).lng)}" target="_blank" rel="noopener">${I.pin}View location</a>`:`<a class="btn" href="#map">${I.pin}View location</a>`}</div>
+  ${s.needsWind?statusBox('warn','Rate this stand\'s winds','It came in from Google Earth without wind ratings, so the stand picker scores it as a poor match for every wind. Tap Edit stand.'):''}
+  <div class="grid2">
+   <section class="card"><div class="row sp"><h2>Wind</h2>${x&&R.wind?prov(c.demo&&UI.wx.mode==='demo'?'fcst':'manual'):''}</div>${rose(s,R.wind?R.wind.deg:null)}
+     <p id="roseOut" class="roseout" aria-live="polite">Tap a direction to check it</p><p class="sm mut" style="text-align:center">${R.wind?`Copper arrow: ${esc(sesLabel(c,ns.ymd,ns.ses).toLowerCase())} wind, ${R.wind.dir} ${R.wind.spd} mph. `:''}Denser shading = better wind for this stand.</p>
+     <div class="rategrid" style="margin-top:10px">${DIRS.map(d=>`<div class="sm"><b>${d}</b> ${lbl[s.wind[d]||0]}</div>`).join('')}</div></section>
+   <section class="card"><h2>${esc(sesLabel(c,ns.ymd,ns.ses))}</h2>
+     ${x?(x.excluded?statusBox('bad','Not available',x.excluded):`<div class="row sp" style="margin-top:8px"><span class="mut">Fit score</span><span class="num n2">${x.fit??'—'}<span class="sm mut">/100</span></span></div>${why([...x.reasons,...x.flags])}${x.leave?`<p style="margin-top:10px"><b>Leave camp by ${fTime(x.leave,c.tz)}</b></p>`:''}`):''}
+     ${R.hrs.length?`<div style="margin-top:12px">${windStrip(R.hrs,c,s)}</div>`:''}</section>
+  </div>
+  <section class="sec"><div class="sech"><h2>Access</h2></div><dl class="kv card"><dt>Route</dt><dd>${esc(s.route||'Not entered')}</dd><dt>Travel</dt><dd>${s.travel} min</dd><dt>Creek crossing</dt><dd>${s.crossing?'Required — '+esc(crossingState(c).label):'Not required'}</dd>
+    <dt>GPS</dt><dd>${standLL(s)?`${standLL(s).lat.toFixed(5)}, ${standLL(s).lng.toFixed(5)} · <a href="${gmapsAt(standLL(s).lat,standLL(s).lng)}" target="_blank" rel="noopener">Google Maps</a> · <a href="${gmapsTo(standLL(s).lat,standLL(s).lng)}" target="_blank" rel="noopener">Directions</a>`:'Not entered'}</dd>${s.distMi!=null?`<dt>From camp</dt><dd>${s.distMi} mi straight line</dd>`:''}<dt>Map link</dt><dd>${/^https?:\/\//i.test(s.link)?`<a href="${esc(s.link)}" target="_blank" rel="noopener">Open saved link</a>`:'None'}</dd>${s.notes?`<dt>Notes</dt><dd>${esc(s.notes)}</dd>`:''}</dl></section>
+  <section class="sec"><div class="sech"><h2>Linked equipment</h2></div><div class="grid2">
+    ${f?feederCard(c,f):`<div class="empty">No feeder assigned.</div>`}
+    <div class="card"><h3>${I.cam} Camera</h3>${cam?`<p style="margin-top:6px"><b>${esc(cam.name)}</b> ${stat(cam.status==='Reporting'?'ok':cam.status==='Offline'?'bad':'warn',cam.status)}</p><p class="sm mut">${camRecs.length} deer detections in 14 days · ${prov('demo')}</p>`:'<p class="mut">None assigned.</p>'}
+     <h3 style="margin-top:14px">Food plot</h3>${plot?`<p>${esc(plot.name)} · ${plot.acres} ac · ${esc(plot.crop)}</p>`:'<p class="mut">None.</p>'}</div></div></section>
+  <section class="sec"><div class="sech"><h2>History at this stand</h2></div>${recs.length?`<div class="list">${recs.map(r=>recRow(c,r)).join('')}</div>`:'<div class="empty">No sits or sightings recorded.</div>'}</section>`);
+}
+function recRow(c,r){
+  const s=standById(c,r.standId);
+  const t=r.harvest?`Kill · ${kSpecies(r)}${kDet(r)?' · '+esc(kDet(r)):''}`:r.kind==='sit'?`${r.outcome} · ${r.deer} deer`:r.kind==='sighting'?`Sighting · ${r.deer||0} deer${r.other?.length?' · '+r.other.join(', '):''}`:r.kind==='maint'?`Maintenance · ${r.notes}`:`Camera · ${r.species}`;
+  return `<div class="li"><div class="grow"><b>${esc(t)}</b><div class="sm mut">${esc(fDT(r.t,c.tz))} · ${esc(s?.name||'Camp')} · ${esc(r.hunter||'')}</div>${r.notes&&r.kind!=='maint'?`<div class="sm">${esc(r.notes)}</div>`:''}</div>${srcChip(r)}</div>`;
+}
+function feederCard(c,f){
+  const k=feederCalc(f);
+  return `<div class="card"><div class="row sp"><h3>${esc(f.name)}</h3>${prov('est')}</div><div class="feeder" style="margin-top:8px">${feederArt(k.pct)}<div>
+   <div class="num n2">${k.pct}%</div><div class="sm">${Math.round(k.rem)} of ${f.capacity} lb</div>
+   <div class="sm mut" style="margin-top:6px">${k.daily?`${k.daily.toFixed(1)} lb/day · empty ~${esc(fDay(k.empty,c.tz))}`:'Not dispensing'}<br>Refill by ${k.refillBy?esc(fDay(k.refillBy,c.tz)):'—'} · ${k.bags} bag${k.bags===1?'':'s'} to top off</div>
+   ${f.notes?`<div class="sm" style="margin-top:6px">${SI.warn} ${esc(f.notes)}</div>`:''}</div></div>
+   <div class="row" style="margin-top:10px"><button class="btn grow" data-act="refill" data-id="${esc(f.id)}">Record refill</button><button class="btn grow" data-act="editFeeder" data-id="${esc(f.id)}">Edit</button></div>
+   <p class="sm mut" style="margin-top:6px">From last fill ${esc(fAgo(f.fillT))} and a ${f.rate} lb/s rate — not a sensor reading.</p></div>`;
+}
+
+/* ============ STANDS / MAP / CREEK / CAMERAS / JOURNAL ============ */
+function vStands(){
+  const c=camp();const q=UI.q.toLowerCase();const ns=nextSession(c);const R=rankStands(c,ns.ymd,ns.ses,wxFor(c));
+  const sorts={Name:(a,b)=>a.stand.name.localeCompare(b.stand.name),Tier:(a,b)=>a.stand.tier.localeCompare(b.stand.tier)||a.stand.name.localeCompare(b.stand.name),'Best today':(a,b)=>(!!a.excluded-!!b.excluded)||(b.fit??0)-(a.fit??0)};
+  const list=R.all.filter(x=>(UI.tier==='All'||x.stand.tier===UI.tier)).sort(sorts[UI.ssort]||sorts.Name);
+  const card=x=>{const s=x.stand;const f=c.feeders.find(z=>z.id===s.feederId);const fk=f?feederCalc(f):null;const last=c.records.find(r=>r.standId===s.id&&(r.kind==='sit'||r.kind==='harvest'||r.kind==='sighting'));
+    const st=x.excluded?(x.resv?stat('warn','Reserved · '+x.resv.by):stat('bad','Unavailable')):x.resv?stat('ok','Yours'):x.windAvg!=null&&x.windAvg>=2.5?stat('ok','Good wind'):'';
+    return `<a class="scard" href="#stand-${esc(s.id)}" data-name="${esc(s.name.toLowerCase())}">${miniRose(s)}<div><b><span class="tier ${esc(s.tier)}">${esc(s.tier)}</span>${esc(s.name)}</b>
+     <div class="meta">${esc(s.type)} · ${s.travel} min${s.crossing?' · creek':''}${fk?` · feeder ${fk.pct}%`:''}</div>
+     <div class="meta">${last?'Last hunted '+(now()-last.t<60*DAY?esc(fAgo(last.t)):esc(fmtr(c.tz,{month:'short',year:'numeric'}).format(new Date(last.t)))):'No hunts logged'}</div>${st?`<div style="margin-top:4px">${st}</div>`:''}</div></a>`};
+  return shell('stands',`${head(`Stand directory`,`${c.stands.length} stands at ${esc(c.name)}. Status is for ${esc(sesLabel(c,ns.ymd,ns.ses).toLowerCase())}.`)}
+  <div class="sbig">${I.pick}<input id="sq" type="search" placeholder="Find a stand by name" value="${esc(UI.q)}" data-act="sq" aria-label="Search stands"></div>
+  <div class="row" style="margin-top:12px"><div class="seg" role="group" aria-label="Tier" style="flex:1 1 260px">${['All','A','B','C'].map(t=>`<button data-act="tier" data-t="${t}" aria-pressed="${UI.tier===t}">${t==='All'?'All tiers':'Tier '+t}</button>`).join('')}</div>
+   <div class="seg" role="group" aria-label="Sort" style="flex:1 1 260px">${Object.keys(sorts).map(k=>`<button data-act="ssort" data-k="${k}" aria-pressed="${(UI.ssort||'Name')===k}">${k}</button>`).join('')}</div></div>
+  ${can(c,'admin')?`<button class="btn pri" data-act="editStand" data-id="" style="margin-top:12px">${I.plus}Add stand</button>`:''}
+  <div class="sgrid" style="margin-top:14px" id="standlist">${list.map(card).join('')||'<div class="empty">No stands yet.</div>'}</div>
+  <p class="sm mut" style="margin-top:10px">The small rose shows each stand's good winds — copper is best.</p>`);
+}
+function vMap(){
+  const c=camp();const geo=hasGeo(c);const L=UI.layers;
+  if(!geo){const ns=nextSession(c);const avail={};const R=rankStands(c,ns.ymd,ns.ses,wxFor(c));R.unavailable.forEach(x=>avail[x.stand.id]=x.resv?'res':'out');
+    return shell('map',`${head('Property map','')}
+    <div class="card import"><div class="row nw" style="gap:14px;align-items:flex-start"><span class="bigic">${I.map}</span><div><h2>Put your real property on the map</h2><p class="mut" style="margin-top:6px">Export your Google Earth project as a KML file and bring it in. Stands, boundary, trails and roads come with it, and the creeks can be added from the USGS stream map.</p></div></div>
+     <button class="btn big cu" data-act="importMap" style="margin-top:14px">${I.plus}Import from Google Earth</button></div>
+    <div class="mapbox" style="margin-top:14px">${mapSvg(c,{layers:L,avail:L.avail?avail:{}})}</div>
+    ${statusBox('unk','Sample layout, not your property','Positions are illustrative until you import.')}`)}
+  const noLoc=c.stands.filter(s=>s.lat==null);const lines=c.geo.lines||[];const creeks=lines.filter(l=>l.kind==='creek').length;
+  const st=UI.mapStyle||'plain';
+  return shell('map',`<div class="row sp" style="margin-bottom:12px"><div><h1 style="font-size:clamp(26px,5vw,36px)">Property map</h1><p class="mut sm">${c.stands.length-noLoc.length} of ${c.stands.length} stands placed · ${creeks} creek line${creeks===1?'':'s'}</p></div></div>
+  <div class="lmwrap">
+   <div id="livemap" class="lmap"><div class="lmload">Loading map…</div></div>
+   <div class="lmtop"><div class="seg lmseg" role="group" aria-label="Map style">${LM_STYLES.map(([k,t])=>`<button data-act="mlStyle" data-k="${k}" aria-pressed="${st===k}">${t}</button>`).join('')}</div></div>
+   <div class="lmside">
+    <button class="lmb" data-act="mlFit" aria-label="Show whole property" title="Whole property"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    <button class="lmb" data-act="mlLocate" aria-label="Where am I" title="Where am I"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+    <button class="lmb" data-act="mlLayers" aria-label="Layers" title="Layers" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></button></div>
+   <div class="lmlayers" id="lmlayers" hidden>${[['stands','Stands'],['cameras','Cameras'],['creek','Creeks'],['routes','Trails & roads']].map(([k,t])=>`<label class="check"><input type="checkbox" data-act="mlLayer" data-k="${k}" ${L[k]!==false?'checked':''}>${t}</label>`).join('')}</div>
+   <div class="tracebar" id="tracebar" hidden></div>
+   <div class="tilenote" id="tilenote" hidden>Map and satellite photos are blocked in this Claude preview. They'll load on your own BuckBase site (Cloudflare).</div>
+  </div>
+  <div class="maptools">
+   <button class="btn cu" data-act="mlCreeks">${I.creek}Find creeks (USGS)</button>
+   <button class="btn" data-act="mlTrace" data-k="creek">${I.edit}Draw a creek</button>
+   <button class="btn" data-act="mlTrace" data-k="trail">${I.edit}Draw a trail</button>
+   <button class="btn" data-act="mlSetCamp">${I.home}${campPt(c)?'Move camp spot':'Set camp spot'}</button>
+   <button class="btn" data-act="importMap">${I.plus}Import again / add file</button>
+   ${c.lat?`<a class="btn ghost" href="${gmapsAt(c.lat,c.lon)}" target="_blank" rel="noopener">${I.pin}Google Maps</a>`:''}</div>
+  ${!campPt(c)?`<p class="sm" style="margin-top:8px">${SI.warn} Set the camp spot so BuckBase can tell which stands are across the creek.</p>`:''}
+  <section class="sec"><div class="sech"><h2>Lines on the map · ${lines.length}</h2><span class="sm mut">tap a line on the map to change it too</span></div>
+   ${lines.length?`<div class="list">${lines.map((l,i)=>`<div class="li"><span class="lsw ${esc(l.kind)}"></span><div class="grow"><b>${esc(l.name)}</b><div class="sm mut">${l.src==='usgs'?'USGS stream map':l.src==='drawn'?'Drawn here':'Your Google Earth file'}${l.inter?' · intermittent':''}</div></div>
+     <select data-act="mlLineSel" data-i="${i}" aria-label="Type of ${esc(l.name)}" style="width:auto;min-width:120px">${[['creek','Creek / water'],['trail','Trail'],['road','Road']].map(([k,t])=>`<option value="${k}" ${l.kind===k?'selected':''}>${t}</option>`).join('')}</select>
+     <button class="btn ghost" data-act="mlLineKind" data-i="${i}" data-k="remove" aria-label="Remove ${esc(l.name)}">${I.close}</button></div>`).join('')}</div>`:'<div class="empty">No lines yet.</div>'}</section>
+  ${noLoc.length?`<section class="sec"><div class="sech"><h2>Not on the map yet · ${noLoc.length}</h2></div><p class="sm mut">Open a stand → Edit stand → paste its coordinates.</p><div class="squick" style="margin-top:8px">${noLoc.map(s=>`<a href="#stand-${esc(s.id)}">${esc(s.name)}</a>`).join('')}</div></section>`:''}
+  ${c.stands.some(s=>s.needsWind)?`<section class="sec"><div class="sech"><h2>Needs wind ratings · ${c.stands.filter(s=>s.needsWind).length}</h2></div><div class="squick">${c.stands.filter(s=>s.needsWind).map(s=>`<a href="#stand-${esc(s.id)}" data-act="editStandGo" data-id="${esc(s.id)}">${esc(s.name)}</a>`).join('')}</div></section>`:''}
+  <p class="sm mut" style="margin-top:14px">Map and imagery: Esri. Streams: USGS National Hydrography Dataset. Check Esri's terms before BuckBase is used commercially.</p>`);
+}
+function vCreek(){
+  const c=camp();const cs=crossingState(c);
+  return shell('creek',`${head('Creek crossing',`${c.stands.filter(s=>s.crossing).length} stands are reached through the crossing.`)}
+  <div class="status s-${cs.code}" style="padding:18px">${SI[cs.code]}<div><span class="num n2" style="display:block">${esc(cs.label)}</span><span>${esc(cs.detail)}</span></div></div>
+  <p style="margin-top:12px"><b>Never cross flooded or uncertain water.</b> A report is one member's observation at one moment; conditions change quickly after rain.</p>
+  <button class="btn big cu" data-act="reportX" style="margin-top:14px">I just checked the crossing</button>
+  <section class="sec"><div class="sech"><h2>Rain & water data</h2>${prov('off')}</div>
+   <div class="card"><p>Rainfall (24/48/72 h), upstream rain and nearby USGS gauges are not connected. They need the exact crossing location and watershed, which haven't been provided.</p>
+   <p class="sm mut" style="margin-top:8px">Even when connected, a nearby river gauge may not reflect this creek's depth. The plan is to calibrate against members' reports and, later, a marker post with a camera.</p>
+   <p style="margin-top:8px"><a href="https://waterdata.usgs.gov/" target="_blank" rel="noopener">USGS Water Data</a> · <a href="https://forecast.weather.gov/MapClick.php?lat=30.787&lon=-91.38" target="_blank" rel="noopener">NWS forecast near St. Francisville</a></p></div></section>
+  <section class="sec"><div class="sech"><h2>Report history</h2></div>${c.crossings.length?`<div class="list">${c.crossings.map(r=>`<div class="li"><div class="grow"><b>${esc(r.status)}</b><div class="sm mut">${esc(fDT(r.t,c.tz))} · ${esc(r.by)}</div>${r.notes?`<div class="sm">${esc(r.notes)}</div>`:''}</div>${srcChip(r)}</div>`).join('')}</div>`:'<div class="empty">No reports yet.</div>'}</section>`);
+}
+function vCameras(){
+  const c=camp();const ph=c.records.filter(r=>r.kind==='camera'&&r.photoId).slice(0,24);
+  return shell('cameras',`${head('Cameras','Tactacam REVEAL')}
+  ${tacSyncCard(c)}
+  ${(()=>{if(STORE.tacCamp!==c.id||!TACSYNC)return '';const un=c.records.filter(r=>r.src==='tactacam'&&r.species==='Untagged'&&r.thumb).slice(0,12);const rec=c.records.filter(r=>r.src==='tactacam'&&r.thumb&&r.species!=='Untagged').slice(0,24);
+    const tile=r=>`<button class="ph tacph" data-act="tacPhoto" data-id="${esc(r.id)}"><img src="${esc(r.thumb)}" alt="${esc(r.sex||r.species)}" loading="lazy"><span class="cnt">${esc(r.sex||r.species)} · ${esc(fDay(r.t,c.tz))}</span></button>`;
+    return (un.length?`<section class="sec"><div class="sech"><h2>Needs a tag · ${c.records.filter(r=>r.src==='tactacam'&&r.species==='Untagged'&&r.thumb).length}</h2></div><div class="photos">${un.map(tile).join('')}</div></section>`:'')+
+      (rec.length?`<section class="sec"><div class="sech"><h2>Latest from the cameras</h2></div><div class="photos">${rec.map(tile).join('')}</div></section>`:'')})()}
+  <details class="more card" style="margin-top:12px"><summary>Import photos by hand instead</summary><p class="mut">Save photos from the REVEAL app to your phone, then import and tag them.</p>
+   <button class="btn cu" data-act="tacImport" style="margin-top:10px">${I.photo}Import Tactacam photos</button></details>
+  ${TACSYNC&&STORE.tacCamp===c.id?'':statusBox('unk','Camera battery and signal','Sample values until the Tactacam sync is running.')}
+  <div class="row sp" style="margin-top:16px"><h2>Your cameras · ${c.cameras.length}</h2><button class="btn" data-act="editCam" data-id="">${I.plus}Add camera</button></div>
+  <div class="list" style="margin-top:10px">${c.cameras.map(k=>{const n=c.records.filter(r=>r.cameraId===k.id&&r.species==='Deer'&&r.t>now()-14*DAY).length;const st=standById(c,k.standId);
+   return `<div class="li"><div class="grow"><b>${esc(k.name)}</b> ${k.status==='Not connected'?'':stat(k.status==='Reporting'?'ok':k.status==='Offline'?'bad':'warn',k.status)}<div class="sm mut">${esc(k.model||'Tactacam Reveal')}${st?' · '+esc(st.name):''}${k.battery!=null&&k.battery!==''?` · battery ${k.battery}%`:''}${k.signalLabel?` · ${esc(k.signalLabel)} signal`:k.signal!=null?` · signal ${k.signal}/4`:''}${k.sdUsed!=null?` · SD ${k.sdUsed}%`:''}${k.synced&&k.lastSync?' · checked in '+esc(fAgo(k.lastSync)):''}${(k.warnings||[]).length?`<br><b style="color:var(--warn)">${esc(k.warnings.join('; '))}</b>`:''}${k.lastPhoto?' · last photo '+esc(fAgo(k.lastPhoto)):''} · ${n} deer (14 d)</div></div>
+    ${k.lat!=null?`<a class="btn ghost" href="${gmapsAt(k.lat,k.lng)}" target="_blank" rel="noopener" aria-label="Open ${esc(k.name)} in Google Maps">${I.pin}</a>`:''}<button class="btn ghost" data-act="editCam" data-id="${esc(k.id)}">Edit</button></div>`}).join('')||'<div class="empty">No cameras yet.</div>'}</div>
+  ${ph.length?`<section class="sec"><div class="sech"><h2>Recent imported photos</h2></div><div class="photos">${ph.map(r=>`<div class="ph"><img data-photo="${esc(r.photoId)}" alt="${esc(r.sex||r.species)}"><span class="cnt">${esc(r.sex||r.species)} · ${esc(fDay(r.t,c.tz))}</span></div>`).join('')}</div></section>`:''}
+  <section class="sec"><div class="sech"><h2>Other ways to add</h2></div><div class="card">
+   <div class="row"><button class="btn grow" data-act="addDet">${I.plus}Add one detection by hand</button><button class="btn grow" data-act="importCsv">Paste CSV</button></div>
+   <p class="sm mut" style="margin-top:8px">CSV columns: date-time, camera name, species, count, sex — e.g. <code>2026-11-28 06:42, CAM-01 Waterfall, Deer, 1, Buck</code></p></div></section>`);
+}
+function vJournal(){
+  const c=camp();const f=UI.jf;const kinds={All:null,Sits:'sit',Sightings:'sighting',Harvests:'harvest',Maintenance:'maint'};
+  const list=c.records.filter(r=>r.kind!=='camera').filter(r=>!kinds[f]||(kinds[f]==='harvest'?!!r.harvest:r.kind===kinds[f]&&!r.harvest)).slice(0,80);
+  return shell('journal',`${head('Field journal','Every sit counts — including the ones where nothing showed.')}
+  <div class="row"><button class="btn pri" data-act="logRec" data-k="sighting" data-id="">${I.plus}Add record</button></div>
+  <div class="seg" style="margin-top:12px" role="group" aria-label="Filter">${Object.keys(kinds).map(k=>`<button data-act="jf" data-k="${k}" aria-pressed="${f===k}">${k}</button>`).join('')}</div>
+  <div class="list" style="margin-top:12px">${list.map(r=>recRow(c,r)).join('')||'<div class="empty">Nothing here yet.</div>'}</div>`);
+}
+
+/* ============ MANAGEMENT ============ */
+function vManage(){
+  const c=camp();const fs=c.feeders.map(f=>({f,k:feederCalc(f)}));const low=fs.filter(x=>x.k.pct<=25);
+  return shell('manage',`${head('Camp management','The off-season side of the camp. Kept out of the way during hunting season.')}
+  <div class="grid2">
+   <a class="card" href="#projects" style="text-decoration:none"><div class="row sp"><h2>Projects</h2><span class="chev">${I.chev}</span></div><p class="num n2" style="margin-top:8px">${c.projects.filter(p=>p.status!=='Done').length} open</p><p class="mut">${c.projects.filter(p=>p.status==='Suggested').length} suggested · next work weekend ${(()=>{const t=ymdOf(now(),c.tz);const w=c.events.filter(e=>e.kind==='work'&&e.start>=t).sort((a,b)=>a.start.localeCompare(b.start))[0];return w?esc(fRange(c,w)):'not set'})()}</p></a>
+   <a class="card" href="#feeders" style="text-decoration:none"><div class="row sp"><h2>Feeders</h2><span class="chev">${I.chev}</span></div><p class="num n2" style="margin-top:8px">${low.length} low</p><p class="mut">${c.feeders.length} feeders · ${Math.ceil(sum(fs.map(x=>x.k.toFill))/50)} bags to top off all ${prov('est')}</p></a>
+   <div class="card"><h2>Equipment</h2><div class="list" style="margin-top:8px">${c.equipment.map(e=>`<div class="li"><div class="grow"><b>${esc(e.name)}</b><div class="sm mut">${esc(e.notes||'')} · due ${esc(fDay(e.due,c.tz))}</div></div>${stat(e.status==='Good'?'ok':'warn',e.status)}</div>`).join('')}</div></div>
+   <div class="card"><div class="row sp"><h2>Members · ${c.members.length}</h2><a class="btn ghost" href="#families">Families</a><button class="btn cu" data-act="invite">${I.chat}Invite by text</button></div><div class="list" style="margin-top:8px">${c.members.map(m=>`<button class="li" data-act="member" data-id="${esc(m.id)}" style="width:100%;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;cursor:pointer"><span class="grow"><b>${famDot(c,m.name)}${esc(m.name)}</b><div class="sm mut">${esc(famOf(c,m.name)?.name||'')} · since ${esc((m.since||'').slice(0,4))}</div></span><span class="sm mut">${esc(m.role)}</span></button>`).join('')}</div>
+     ${c.invites.length?`<h3 style="margin-top:14px">Invites</h3><div class="list" style="margin-top:6px">${c.invites.slice(0,6).map(inv=>{const st=inviteState(inv);return `<div class="li"><div class="grow"><b style="letter-spacing:.06em">${esc(fmtCode(inv.code))}</b>${inv.note?' · '+esc(inv.note):''}<div class="sm mut">${esc(inv.role)} · used ${inv.uses}${inv.max?'/'+inv.max:''} · ${esc(fAgo(inv.created))}</div></div>${st==='Active'?`<button class="btn" data-act="shareInv" data-id="${esc(inv.code)}">Send</button><button class="btn ghost" data-act="revokeInv" data-id="${esc(inv.code)}">Turn off</button>`:stat('unk',st)}</div>`}).join('')}</div>`:''}
+     <p class="sm mut" style="margin-top:6px">Admins can edit stands, delete records and manage members. Members can log hunts, sightings and crossing reports.</p></div>
+   <div class="card"><h2>Reservations</h2><div class="list" style="margin-top:8px">${c.reservations.map(r=>`<div class="li"><div class="grow"><b>${esc(standById(c,r.standId)?.name||'?')}</b><div class="sm mut">${esc(sesLabel(c,r.ymd,r.session))} · ${esc(r.by)}</div></div>${srcChip(r)}</div>`).join('')||'<div class="empty">None.</div>'}</div></div>
+   <div class="card"><h2>Food plots</h2><div class="list" style="margin-top:8px">${c.plots.map(p=>`<div class="li"><div class="grow"><b>${esc(p.name)}</b><div class="sm mut">${p.acres} ac · ${esc(p.crop)} · planted ${esc(fAgo(p.planted))}</div></div></div>`).join('')||'<div class="empty">None.</div>'}</div></div>
+   <div class="card"><h2>Camp rules</h2><p style="margin-top:8px">${esc(c.rules||'None written.')}</p></div>
+   <div class="card"><h2>Camp settings</h2><dl class="kv" style="margin-top:8px"><dt>Name</dt><dd>${esc(c.name)}</dd><dt>Location</dt><dd>${esc(c.place)}</dd><dt>Game</dt><dd>${esc((c.species||[]).join(', '))}</dd><dt>Daylight point</dt><dd>${c.lat}, ${c.lon}</dd><dt>Time zone</dt><dd>${esc(c.tz)}</dd></dl>
+     <p class="sm mut" style="margin-top:6px">${c.demo?'Daylight uses the public town-centre coordinate, not a property location.':''}</p>
+     <button class="btn" data-act="editCamp" style="margin-top:10px">${I.edit}Edit</button></div>
+   <div class="card"><h2>Appearance</h2><div class="seg" role="group" aria-label="Theme" style="margin-top:10px">${['system','light','dark'].map(t=>`<button data-act="theme" data-t="${t}" aria-pressed="${STORE.prefs.theme===t}">${t[0].toUpperCase()+t.slice(1)}</button>`).join('')}</div></div>
+  </div>`);
+}
+function vFeeders(){
+  const c=camp();const fs=c.feeders.map(f=>({f,k:feederCalc(f)})).sort((a,b)=>a.k.pct-b.k.pct);
+  const tot=sum(fs.map(x=>x.k.toFill));
+  return shell('feeders',`${head('Feeders','Estimated from the last recorded fill and each feeder\'s calibrated dispensing rate. Not sensor readings.','manage','Camp management')}
+  <div class="grid2"><div class="card"><div class="num n2">${Math.round(tot)} lb</div><div class="mut">to top off every feeder</div><div class="sm">${Math.ceil(tot/50)} × 50 lb bags ${prov('est')}</div></div>
+   <div class="card"><div class="num n2">${Math.round(sum(fs.map(x=>x.k.daily)))} lb/day</div><div class="mut">camp-wide estimated use</div></div></div>
+  <div class="row" style="margin-top:14px"><button class="btn pri" data-act="editFeeder" data-id="">${I.plus}Add feeder</button></div>
+  <div class="grid2" style="margin-top:14px">${fs.map(x=>feederCard(c,x.f)).join('')}</div>`);
+}
+function vSources(){
+  const c=camp();
+  const rows=[['Accounts & sign-in','Not built','Needs the backend (Supabase Auth recommended).'],['Shared camp database','Not built','Data lives only in this browser. Members cannot see each other\'s entries yet.'],
+   ['Weather forecast','Not connected','The Bluffs uses a sample forecast. Planned: NWS gridpoint hourly + Open-Meteo (HRRR/GFS/ECMWF) compared against observations.'],
+   ['Weather observations','Not connected','Nearest ASOS/AWOS and personal stations to be evaluated.'],['Sunrise / sunset / first light','Working','Calculated in the app (NOAA algorithm, ±2 min). Legal hours follow LA rule — verify with LDWF.'],
+   ['Push notifications','Not connected','Needs HTTPS hosting, a service worker, push subscriptions and a scheduler. Briefings are previewed in-page only.'],
+   ['Tactacam cameras','Auto-sync ready','A GitHub Action runs reveal_cli (unofficial, noncommercial license) every 3 hours and publishes photos, tags, weather and camera health to data/tactacam/. Off until you turn it on. Manual photo import also works.'],['Google Maps','Import','Stands, boundary, creek and roads come in from a My Maps KML/KMZ export or pasted pins. Stands open in Google Maps for directions.'],['USGS gauges / rainfall','Not connected','Needs crossing location and watershed.'],
+   ['Satellite imagery','Your site only','Esri World Imagery tiles draw on your own Cloudflare site; this preview blocks outside images. Check Esri\'s terms before commercial use.'],['Stand fit score','Working','Runs locally on your data. Transparent rules, not a trained model.'],['Season dates','Pre-filled','LDWF 2026–27 dates for Deer Area 6. Editable; check the pamphlet each year.'],['Invites by text','This device only','Links and codes work now in this browser; they work across phones once the Cloudflare backend (D1 + Workers) is added.'],['Hosting','Ready','Static files deploy to Cloudflare Pages from GitHub — see README.md.'],['Kill photos','This browser only','Saved in this browser (IndexedDB). Shared photo storage comes with the backend.']];
+  return shell('sources',`${head('Data & integrations','What is real, what is estimated, and what is fictional.')}
+  <section class="card"><h2>Labels you'll see</h2><div class="list" style="margin-top:10px">${[['fcst','Sample forecast — not real weather'],['user','Entered by a camp member'],['manual','Wind you typed in the picker'],['est','Estimated from inputs, not measured'],['comp','Calculated from known inputs'],['off','Integration not built or not connected']].map(([k,t])=>`<div class="li">${prov(k)}<span class="sm">${t}</span></div>`).join('')}</div></section>
+  <section class="sec"><div class="sech"><h2>Integration status</h2></div><div class="list">${rows.map(([n,s,d])=>`<div class="li"><div class="grow"><b>${n}</b> ${stat(s==='Working'?'ok':'unk',s)}<div class="sm mut">${esc(d)}</div></div></div>`).join('')}</div></section>
+  <section class="sec"><div class="sech"><h2>This browser's data</h2></div><div class="card">
+   <p>The Bluffs' sample history refreshes each day so it stays recent; anything you enter is kept.</p>
+   <div class="row" style="margin-top:12px"><button class="btn" data-act="copyJson">Copy all data (JSON)</button><button class="btn danger" data-act="resetDemo">Reset demo camp</button></div></div></section>`);
+}
+function vMore(){
+  const c=camp();
+  const items=[...NAV1,...NAV2,...NAV3,['camps','Switch camp',I.map]];
+  return shell('more',`${head('More','')}<div class="list">${items.map(([k,l,ic])=>`<a class="li" href="#${k}"><span style="color:var(--cu)">${ic}</span><span class="grow" style="font-weight:650">${l}</span><span class="chev">${I.chev}</span></a>`).join('')}
+   <button class="li" data-act="signout" style="width:100%;border:0;background:none;text-align:left;cursor:pointer;font-weight:650">Sign out</button></div>`);
+}
+
+/* v0.6 screens: stands on home, coming up, season calendar, projects, kills, stand draw.
+   Inserted into app.js's scope at build time (see build step) — uses its helpers directly. */
+const inRange=(ymd,e)=>ymd>=e.start&&ymd<=(e.end||e.start);
+const seasonYearOf=ymd=>{const[y,m]=String(ymd||'1970-01-01').split('-').map(Number);return m>=8?y:y-1};
+const seasonLabel=y=>`${y}–${String((y+1)%100).padStart(2,'0')}`;
+const DEER=['arch','youth','prim','gun'];
+const CATN={arch:'Archery',youth:'Youth & veterans',prim:'Primitive firearms',gun:'Firearms',small:'Small game',other:'Other'};
+const ymdDate=(c,ymd)=>atLocal(ymd,'12:00',c.tz);
+const fRange=(c,e)=>{const a=fDay(ymdDate(c,e.start),c.tz);return e.end&&e.end!==e.start?`${a} – ${fDay(ymdDate(c,e.end),c.tz)}`:a};
+const kSpecies=r=>r.harvest?.species||r.harvest?.sex||'Deer';
+const hst=h=>{const d=(h&&h.detail)||'';const p=d.match(/(\d+)\s*pt/i),w=d.match(/(\d+)\s*lb/i),sp=d.match(/(\d+(?:\.\d+)?)\s*(?:in|″|")/i);return {pts:h?.pts??(p?+p[1]:null),lb:h?.lb??(w?+w[1]:null),spread:h?.spread??(sp?+sp[1]:null)}};
+const kDet=r=>{const x=hst(r.harvest);const a=[x.pts&&x.pts+' pt',x.lb&&x.lb+' lb',x.spread&&x.spread+'″ spread'].filter(Boolean);return a.length?a.join(' · '):(r.harvest.detail||'')};
+const allKills=c=>c.records.filter(r=>r.harvest).sort((a,b)=>b.t-a.t);
+function daysUntil(c,ymd){const t=ymdOf(now(),c.tz);return Math.round((Date.UTC(...ymd.split('-').map((v,i)=>i===1?v-1:+v))-Date.UTC(...t.split('-').map((v,i)=>i===1?v-1:+v)))/DAY)}
+const inDays=n=>n===0?'today':n===1?'tomorrow':n<0?`${-n} days ago`:`in ${n} days`;
+
+/* ---------- home: stand directory up front ---------- */
+function homeStands(c){
+  const list=[...c.stands].sort((a,b)=>(a.tier==='A'?0:1)-(b.tier==='A'?0:1)||a.name.localeCompare(b.name));
+  return `<section class="sec"><div class="sech"><h2>Stands</h2><a href="#stands">Full directory · ${c.stands.length}</a></div>
+   <div class="sbig">${I.pick}<input type="search" id="hq" placeholder="Jump to a stand" data-act="hq" aria-label="Jump to a stand"></div>
+   <div class="squick" id="hqlist" style="margin-top:10px">${list.map((s,i)=>`<a href="#stand-${esc(s.id)}" class="${esc(s.tier)}" data-name="${esc(s.name.toLowerCase())}" ${i>=12&&!UI.homeAll?'hidden data-more="1"':i>=12?'data-more="1"':''}>${esc(s.name)}</a>`).join('')}
+   ${list.length>12?`<button class="btn ghost" data-act="homeAll" id="hqmore">${UI.homeAll?'Show fewer':`Show all ${list.length}`}</button>`:''}</div>
+   <p class="sm mut" style="margin-top:6px">Bold outline = tier A.</p></section>`;
+}
+function homeComing(c){
+  const today=ymdOf(now(),c.tz);const items=[];
+  for(const e of c.events){
+    if(e.kind==='season'){if(e.start>=today)items.push([e.start,`${e.name} opens`,e.cat]);if((e.end||e.start)>=today&&e.start<today)items.push([e.end,`${e.name} closes`,e.cat])}
+    else if((e.end||e.start)>=today)items.push([e.start,e.name+(e.status==='Suggested'?' (suggested)':''),e.kind]);
+  }
+  for(const p of c.projects)if(p.due&&p.due>=today&&p.status!=='Done')items.push([p.due,`Project due: ${p.title}`,'proj']);
+  items.sort((a,b)=>a[0].localeCompare(b[0]));
+  const open=c.events.filter(e=>e.kind==='season'&&DEER.includes(e.cat)&&inRange(today,e));
+  const nx=c.events.filter(e=>e.kind==='season'&&DEER.includes(e.cat)).flatMap(e=>[[e.start,e.name+' opens',atLocal(e.start,'00:00',c.tz)],[e.end,e.name+' closes',atLocal(addDays(e.end,1),'00:00',c.tz)]]).filter(x=>x[2]>now()).sort((a,b)=>a[2]-b[2])[0];
+  return `<section class="sec"><div class="sech"><h2>Coming up</h2><a href="#calendar">Calendar</a></div>
+   ${nx?`<div class="cd"><span class="sm mut">${esc(nx[1])}</span><span class="cdt" data-until="${nx[2]}"></span></div>`:''}
+   ${open.length?`<p style="margin-bottom:10px"><b>Open today:</b> ${open.map(e=>esc(e.name)).join(' · ')}</p>`:'<p style="margin-bottom:10px" class="mut">No deer season is open today.</p>'}
+   <div class="list">${items.slice(0,4).map(([d,t,k])=>`<a class="li evrow" href="#calendar"><span class="when">${esc(fDay(ymdDate(c,d),c.tz))}</span><span class="grow">${esc(t)}<div class="sm mut">${inDays(daysUntil(c,d))}</div></span>${k==='work'?I.tool:k==='proj'?I.tool:k==='event'?I.users:I.cal}</a>`).join('')||'<div class="empty">Nothing scheduled.</div>'}</div></section>`;
+}
+
+/* ---------- season calendar ---------- */
+function dayInfo(c,ymd){
+  const seasons=c.events.filter(e=>e.kind==='season'&&inRange(ymd,e));
+  const top=['gun','prim','youth','arch'].find(k=>seasons.some(e=>e.cat===k));
+  return {seasons,top,events:c.events.filter(e=>e.kind!=='season'&&inRange(ymd,e)),plans:c.plans.filter(p=>p.ymd===ymd),
+    draws:c.draws.filter(d=>d.ymd===ymd),projects:c.projects.filter(p=>p.due===ymd&&p.status!=='Done')};
+}
+function vCalendar(){
+  const c=camp();const today=ymdOf(now(),c.tz);const yr=UI.calYear||seasonYearOf(today);
+  let huntDays=0,gunDays=0;
+  const months=Array.from({length:12},(_,i)=>{const m=(7+i)%12,y=yr+(i>=5?1:0);return [y,m]});
+  const html=months.map(([y,m],mi)=>{
+    const first=new Date(Date.UTC(y,m,1)).getUTCDay(),n=new Date(Date.UTC(y,m+1,0)).getUTCDate();
+    let cells='';for(let k=0;k<first;k++)cells+='<span></span>';
+    for(let d=1;d<=n;d++){const ymd=`${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;const di=dayInfo(c,ymd);
+      if(di.top)huntDays++;if(di.top==='gun')gunDays++;
+      const dots=(di.events.length?`<b class="${di.events.some(e=>e.kind==='work')?'w':''}"></b>`:'')+(di.plans.length||di.draws.length?'<b></b>':'');
+      cells+=`<button class="day ${di.top||''} ${ymd===today?'today':''} ${ymd<today?'past':''}" data-act="day" data-y="${ymd}" aria-label="${esc(fDayLong(ymdDate(c,ymd),c.tz))}${di.seasons.length?': '+esc(di.seasons.map(e=>e.name).join(', ')):''}${di.events.length?'; '+esc(di.events.map(e=>e.name).join(', ')):''}">${d}${dots?`<i>${dots}</i>`:''}</button>`}
+    return `<div class="month" style="animation-delay:${mi*35}ms"><h3>${fmtr(c.tz,{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(y,m,15)))}</h3><div class="dgrid">${'SMTWTFS'.split('').map(x=>`<span class="wd">${x}</span>`).join('')}${cells}</div></div>`}).join('');
+  const seasons=c.events.filter(e=>e.kind==='season').sort((a,b)=>a.start.localeCompare(b.start));
+  const other=c.events.filter(e=>e.kind!=='season'&&seasonYearOf(e.start)===yr).sort((a,b)=>a.start.localeCompare(b.start));
+  return shell('calendar',`${head(`${seasonLabel(yr)} season`,`${huntDays} days with a deer season open · ${gunDays} firearms days`)}
+  <div class="row"><button class="btn" data-act="calYr" data-d="-1">${I.back}${seasonLabel(yr-1)}</button><button class="btn" data-act="calYr" data-d="1">${seasonLabel(yr+1)}${I.chev}</button>
+   <button class="btn cu" data-act="addEvent" data-k="work">${I.plus}Suggest a work weekend</button><button class="btn" data-act="addEvent" data-k="event">${I.plus}Add event</button></div>
+  <div class="lg" style="margin:14px 0"><span><i style="background:var(--cu)"></i>Firearms</span><span><i style="background:var(--slate)"></i>Primitive</span><span><i style="background:#CFE0EC"></i>Youth & veterans</span><span><i style="background:var(--surf2);border:1px solid var(--line2)"></i>Archery</span><span><i style="background:var(--warn);border-radius:50%;width:10px;height:10px"></i>Work weekend</span><span><i style="background:var(--ink);border-radius:50%;width:10px;height:10px"></i>Event / plan</span></div>
+  <div class="months">${html}</div>
+  <section class="sec"><div class="sech"><h2>Work weekends & events</h2></div><div class="list">${other.map(e=>`<div class="li evrow"><span class="when">${esc(fRange(c,e))}</span><div class="grow"><b>${esc(e.name)}</b> ${e.kind==='work'?stat(e.status==='Expected'?'ok':'warn',e.status==='Expected'?'Expected':'Suggested'):''}<div class="sm mut">${e.kind==='work'?'Work weekend':'Camp event'}${e.by?' · '+esc(e.by):''}${e.note?' · '+esc(e.note):''}</div>
+    ${linkedProjects(c,e)}</div><div class="row">${e.kind==='work'&&e.status==='Suggested'&&can(c,'admin')?`<button class="btn" data-act="okEvent" data-id="${esc(e.id)}">Make it official</button>`:''}<button class="btn ghost" data-act="editEvent" data-id="${esc(e.id)}">Edit</button></div></div>`).join('')||'<div class="empty">None yet for this season.</div>'}</div></section>
+  <section class="sec"><div class="sech"><h2>Season dates</h2><button class="btn ghost" data-act="addEvent" data-k="season">${I.plus}Add</button></div>
+   <div class="list">${seasons.map(e=>`<div class="li evrow"><span class="when">${esc(fRange(c,e))}</span><div class="grow"><b>${esc(e.name)}</b><div class="sm mut">${esc(CATN[e.cat]||'')}${e.note?' · '+esc(e.note):''}</div></div><button class="btn ghost" data-act="editEvent" data-id="${esc(e.id)}">Edit</button></div>`).join('')}</div>
+   <p class="sm mut" style="margin-top:8px">Pre-filled from the LDWF 2026–27 dates for Deer Area 6 (all of West Feliciana Parish). Either-sex vs. bucks-only days during gun seasons, and the CWD-zone velvet season, depend on where you are — check the LDWF pamphlet. <a href="https://www.wlf.louisiana.gov/page/seasons-and-regulations" target="_blank" rel="noopener">LDWF seasons & regulations</a></p></section>`);
+}
+function linkedProjects(c,e){const ps=c.projects.filter(p=>p.weekend===e.id);return ps.length?`<div class="sm" style="margin-top:4px">${I.tool} ${ps.map(p=>esc(p.title)).join(' · ')}</div>`:''}
+function dayDialog(c,ymd){
+  const di=dayInfo(c,ymd);
+  openDialog(fDayLong(ymdDate(c,ymd),c.tz),`
+   <h3 style="margin-top:14px">Seasons open</h3>${di.seasons.length?`<ul class="why">${di.seasons.map(e=>`<li>${I.cal}<span>${esc(e.name)}</span></li>`).join('')}</ul>`:'<p class="mut">No seasons open.</p>'}
+   ${di.events.length?`<h3 style="margin-top:14px">Camp</h3><ul class="why">${di.events.map(e=>`<li>${I.tool}<span>${esc(e.name)}${e.status==='Suggested'?' (suggested)':''}</span></li>`).join('')}</ul>`:''}
+   ${di.plans.length?`<h3 style="margin-top:14px">Saved hunts</h3><ul class="why">${di.plans.map(p=>`<li>${I.plans}<span>${p.session==='AM'?'Morning':'Evening'} · ${p.standIds.map(id=>esc(standById(c,id)?.name||'')).join(', ')}</span></li>`).join('')}</ul>`:''}
+   ${di.draws.length?`<h3 style="margin-top:14px">Stand draw</h3>${di.draws.map(d=>`<p>${d.order.map((o,i)=>`${i+1}. ${esc(o.name)} → ${esc(standById(c,d.picks[o.name])?.name||'pass')}`).join('<br>')}</p>`).join('')}`:''}
+   ${di.projects.length?`<h3 style="margin-top:14px">Projects due</h3><ul class="why">${di.projects.map(p=>`<li>${I.tool}<span>${esc(p.title)}</span></li>`).join('')}</ul>`:''}
+   <div class="row dbtns" style="margin-top:18px"><button type="button" class="btn cu grow" data-act="addEvent" data-k="work" data-y="${ymd}">Suggest work weekend</button><button type="button" class="btn grow" data-act="addEvent" data-k="event" data-y="${ymd}">Add event</button>
+   ${di.top?`<button type="button" class="btn grow" data-act="drawFor" data-y="${ymd}">Stand draw</button>`:''}</div>`);
+}
+function eventDialog(c,e,kind,ymd){
+  const isNew=!e;const start=ymd||ymdOf(now(),c.tz);
+  if(isNew){const sat=()=>{let d=start;while(new Date(d+'T12:00Z').getUTCDay()!==6)d=addDays(d,1);return d};const s0=kind==='work'?sat():start;e={kind,name:kind==='work'?'Work weekend':'',start:s0,end:kind==='work'?addDays(s0,1):s0,status:kind==='work'?'Suggested':'Expected',cat:'arch',note:'',by:c.me}}
+  openDialog(isNew?(kind==='work'?'Suggest a work weekend':kind==='season'?'Add season dates':'Add camp event'):'Edit',`
+   ${sel('kind','Type',[['work','Work weekend'],['event','Camp event'],['season','Season dates']],e.kind)}
+   ${fld('name','Name',e.name,'text','required maxlength="80"')}
+   <div class="f2"><div>${fld('start','Starts',e.start,'date','required')}</div><div>${fld('end','Ends',e.end||e.start,'date')}</div></div>
+   ${e.kind!=='season'?sel('status','Status',[['Suggested','Suggested — open for the camp to weigh in'],['Expected','Expected — on the schedule']],e.status):sel('cat','Season type',Object.entries(CATN),e.cat)}
+   ${fld('note','Notes / what needs doing',e.note)}
+   ${e.kind==='work'?`<p class="hint">Attach projects to this weekend from the Projects page.</p>`:''}`,
+   {submit:isNew?'Save':'Save changes',extra:!isNew?`<button type="button" class="btn danger" data-act="delEvent" data-id="${esc(e.id)}" style="margin-top:18px;width:100%">Delete</button>`:'',onSubmit:v=>{
+     if(!v.name.trim())throw Error('Give it a name.');if(v.end&&v.end<v.start)throw Error('The end date is before the start.');
+     if(v.status==='Expected'&&isNew&&v.kind==='work'&&!can(c,'admin'))v.status='Suggested';
+     const o={kind:v.kind,name:v.name.trim(),start:v.start,end:v.end||v.start,status:v.status||e.status,cat:v.cat||e.cat,note:v.note};
+     if(isNew)c.events.push({...o,id:newId('ev'),by:c.me,src:'user'});else Object.assign(e,o,{edited:true});toast('Saved');
+   }});
+}
+
+/* ---------- projects ---------- */
+const PST=['Suggested','Planned','In progress','Done'];
+function vProjects(){
+  const c=camp();const f=UI.pf||'Open';const today=ymdOf(now(),c.tz);
+  const list=c.projects.filter(p=>f==='All'||(f==='Done'?p.status==='Done':p.status!=='Done'))
+    .sort((a,b)=>PST.indexOf(a.status)-PST.indexOf(b.status)||(a.due||'9').localeCompare(b.due||'9')||(b.votes.length-a.votes.length));
+  const card=p=>{const wk=c.events.find(e=>e.id===p.weekend);const over=p.due&&p.due<today&&p.status!=='Done';const mine=p.votes.includes(c.me);
+    return `<article class="proj ${esc(p.priority)} ${p.status==='Done'?'Done':''}"><div class="row sp nw"><h3 style="font-size:19px">${esc(p.title)}</h3>${stat(p.status==='Done'?'ok':p.status==='In progress'?'warn':'unk',p.status)}</div>
+     <div class="sm mut" style="margin-top:4px">${p.priority==='High'?'<b style="color:var(--cu)">High priority</b> · ':''}Suggested by ${esc(p.by)}${p.assignee?' · '+esc(p.assignee)+' on it':''}</div>
+     <div style="margin-top:6px">${p.due?`<b ${over?'style="color:var(--bad)"':''}>Due ${esc(fDay(ymdDate(c,p.due),c.tz))}</b> <span class="mut sm">(${inDays(daysUntil(c,p.due))})</span>`:''}${p.timeframe?`${p.due?' · ':''}<span>${esc(p.timeframe)}</span>`:''}${wk?`<div class="sm">${I.cal} ${esc(wk.name)} · ${esc(fRange(c,wk))}</div>`:''}</div>
+     ${p.notes?`<p class="sm" style="margin-top:6px">${esc(p.notes)}</p>`:''}
+     <div class="row" style="margin-top:10px"><button class="btn ${mine?'on':''} vote" data-act="vote" data-id="${esc(p.id)}" aria-pressed="${mine}">+1 · ${p.votes.length}</button>
+      ${p.status!=='Done'?`<button class="btn" data-act="pnext" data-id="${esc(p.id)}">${p.status==='Suggested'?'Plan it':p.status==='Planned'?'Start':'Mark done'}</button>`:''}<button class="btn ghost" data-act="editProj" data-id="${esc(p.id)}">Edit</button></div></article>`};
+  return shell('projects',`${head('Projects','Anyone can suggest work. Give it a deadline or a rough timeframe, tie it to a work weekend, and +1 what matters most.')}
+  <button class="btn big cu" data-act="editProj" data-id="">${I.plus}Suggest a project</button>
+  <div class="seg" role="group" aria-label="Filter" style="margin-top:14px">${['Open','Done','All'].map(k=>`<button data-act="pf" data-k="${k}" aria-pressed="${f===k}">${k} · ${c.projects.filter(p=>k==='All'||(k==='Done'?p.status==='Done':p.status!=='Done')).length}</button>`).join('')}</div>
+  <div class="pcol" style="margin-top:14px">${list.map(card).join('')||'<div class="empty">Nothing here.</div>'}</div>`);
+}
+function projectDialog(c,p){
+  const isNew=!p;p=p||{title:'',notes:'',status:'Suggested',priority:'Normal',due:'',timeframe:'',assignee:'',weekend:'',votes:[],by:c.me};
+  const wks=c.events.filter(e=>e.kind==='work').sort((a,b)=>a.start.localeCompare(b.start));
+  openDialog(isNew?'Suggest a project':'Edit project',`${fld('title','What needs doing',p.title,'text','required maxlength="100"')}${fld('notes','Details',p.notes)}
+   <div class="f2"><div>${fld('due','Needs to be done by',p.due,'date')}</div><div>${fld('timeframe','Or a rough timeframe',p.timeframe,'text','placeholder="Before bow season"')}</div></div>
+   ${sel('weekend','Work weekend',[['','Not scheduled'],...wks.map(e=>[e.id,`${e.name} · ${fRange(c,e)}${e.status==='Suggested'?' (suggested)':''}`])],p.weekend)}
+   <div class="f2"><div>${sel('priority','Priority',['Low','Normal','High'],p.priority)}</div><div>${sel('status','Status',PST,p.status)}</div></div>
+   ${sel('assignee','Who’s on it',[['','Nobody yet'],...c.members.map(m=>[m.name,m.name])],p.assignee)}`,
+   {submit:isNew?'Add project':'Save',extra:!isNew?`<button type="button" class="btn danger" data-act="delProj" data-id="${esc(p.id)}" style="margin-top:18px;width:100%">Delete project</button>`:'',onSubmit:v=>{
+     if(!v.title.trim())throw Error('Describe the project.');
+     const o={title:v.title.trim(),notes:v.notes,due:v.due,timeframe:v.timeframe,weekend:v.weekend,priority:v.priority,status:v.status,assignee:v.assignee};
+     if(isNew)c.projects.push({...o,id:newId('pj'),by:c.me,votes:[c.me],created:now(),src:'user'});else Object.assign(p,o,{edited:true});toast('Project saved');
+   }});
+}
+
+/* ---------- kills: all time, with photos ---------- */
+function vKills(){
+  const c=camp();const all=allKills(c);
+  const seasons=[...new Set(all.map(r=>seasonYearOf(ymdOf(r.t,c.tz))))].sort((a,b)=>b-a);
+  const sf=UI.ks??'all',spf=UI.ksp||'All';
+  const list=all.filter(r=>(sf==='all'||seasonYearOf(ymdOf(r.t,c.tz))===+sf)&&(spf==='All'||kSpecies(r)===spf));
+  const by=k=>{const o={};list.forEach(r=>{const v=k(r);o[v]=(o[v]||0)+1});return Object.entries(o).sort((a,b)=>b[1]-a[1])};
+  const sp=by(kSpecies),hu=by(r=>r.hunter||'—'),st=by(r=>standById(c,r.standId)?.name||'Other');
+  const species=[...new Set(all.map(kSpecies))];
+  return shell('kills',`${head('Kills',`${all.length} recorded at ${esc(c.name)} since ${all.length?esc(String(new Date(all[all.length-1].t).getFullYear())):'—'}.`)}
+  <button class="btn big cu" data-act="addKill" data-id="">${I.target}Add a kill</button>
+  <div class="chips" role="group" aria-label="Season" style="margin-top:14px">${[['all','All time'],...seasons.map(y=>[String(y),seasonLabel(y)])].map(([k,l])=>`<button class="btn ${String(sf)===k?'pri':''}" data-act="ks" data-k="${k}" aria-pressed="${String(sf)===k}" style="white-space:nowrap">${l}</button>`).join('')}</div>
+  <div class="chips" style="margin-top:10px">${['All',...species].map(k=>`<button class="btn ${spf===k?'on':''}" data-act="ksp" data-k="${esc(k)}" aria-pressed="${spf===k}" style="border-radius:99px">${esc(k)}</button>`).join('')}</div>
+  <div class="stats" style="margin-top:14px"><div class="card"><div class="num n2" data-count="${list.length}">${list.length}</div><div class="mut sm">total</div></div>
+   ${sp.slice(0,3).map(([k,n])=>`<div class="card"><div class="num n2" data-count="${n}">${n}</div><div class="mut sm">${esc(k)}${n>1&&!/s$/.test(k)?'s':''}</div></div>`).join('')}
+   ${hu[0]?`<div class="card"><div class="num" style="font-size:20px">${esc(hu[0][0])}</div><div class="mut sm">most kills · ${hu[0][1]}</div></div>`:''}
+   ${st[0]?`<div class="card"><div class="num" style="font-size:20px">${esc(st[0][0])}</div><div class="mut sm">top stand · ${st[0][1]}</div></div>`:''}</div>
+  <div class="kgrid" style="margin-top:16px">${list.map((r,i)=>{const ph=r.harvest.photos||[];return `<button class="kcard" data-act="kill" data-id="${esc(r.id)}" style="animation-delay:${Math.min(i,12)*40}ms">
+    <div class="ph">${ph[0]?`<img data-photo="${esc(ph[0])}" alt="Photo of ${esc(kSpecies(r))}">`:killArt(kSpecies(r),hashStr(r.id))}${ph.length>1?`<span class="cnt">${ph.length} photos</span>`:''}</div>
+    <div class="kb"><b>${esc(kSpecies(r))}</b>${kDet(r)?` <span class="mut">· ${esc(kDet(r))}</span>`:''}<div class="sm">${esc(r.hunter||'')} · ${esc(standById(c,r.standId)?.name||'Other')}</div><div class="sm mut">${esc(fDay(r.t,c.tz))}, ${new Date(r.t).getFullYear()}</div></div></button>`}).join('')||'<div class="empty">No kills match.</div>'}</div>`);
+}
+function killDialog(c,r,standId){
+  const isNew=!r;const t=r?r.t:now();
+  const d=ymdOf(t,c.tz),tm=fmtr(c.tz,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(t));
+  r=r||{standId:standId||'',hunter:c.me,harvest:{species:(c.species||['Buck'])[0],detail:'',photos:[]},notes:''};
+  openDialog(isNew?'Add a kill':'Edit kill',`
+   <label>Species</label><div class="chips">${[...new Set([...(c.species||[]),'Other'])].map((k,i)=>`<label><input type="radio" name="species" value="${esc(k)}" ${kSpecies(r)===k||(isNew&&i===0)?'checked':''}>${esc(k)}</label>`).join('')}</div>
+   <div class="f2"><div>${sel('hunter','Hunter',[...new Set([...c.members.map(m=>m.name),r.hunter])].map(n=>[n,n]),r.hunter)}</div><div>${sel('stand','Stand',[['','Other / not a stand'],...c.stands.map(s=>[s.id,s.name])],r.standId)}</div></div>
+   <div class="f2"><div>${fld('d','Date',d,'date','required')}</div><div>${fld('tm','Time',tm,'time')}</div></div>
+   ${(()=>{const x=hst(r.harvest);return `<div class="f3"><div>${fld('pts','Points',x.pts??'','number','min="0" max="40" inputmode="numeric"')}</div><div>${fld('lb','Weight (lb)',x.lb??'','number','min="0" max="600" inputmode="numeric"')}</div><div>${fld('spread','Spread (in)',x.spread??'','number','min="0" max="40" step="0.1" inputmode="decimal"')}</div></div>`})()}
+   ${(c.wanted||[]).some(w=>w.status!=='Harvested'||(r.id&&w.killId===r.id))?sel('wanted','Was this a deer from the Wanted board?',[['','No'],...c.wanted.filter(w=>w.status!=='Harvested'||(r.id&&w.killId===r.id)).map(w=>[w.id,`"${w.name}"`])],(r.id&&c.wanted.find(w=>w.killId===r.id)||{}).id||UI.prefWanted||''):''}
+   ${fld('notes','Story / notes',r.notes)}
+   <label for="i_photos">${I.photo} Add photos</label><input id="i_photos" type="file" accept="image/*" multiple>
+   <p class="hint">Photos are resized and saved in this browser. Sharing them with the camp needs the shared backend.</p>`,
+   {submit:isNew?'Save kill':'Save',onSubmit:v=>{
+     const t2=atLocal(v.d,v.tm||'12:00',c.tz);if(t2>now()+HOUR)throw Error('That date is in the future.');
+     const files=[...($('#i_photos').files||[])];const ids=files.map(()=>newId('ph'));
+     const sp=v.species||'Other';
+     const num=k=>v[k]===''||v[k]==null?null:+v[k];const meas={pts:num('pts'),lb:num('lb'),spread:num('spread'),detail:''};
+     if(isNew){r={id:newId('r'),kind:'harvest',standId:v.stand,hunter:v.hunter,t:t2,session:localHour(t2,c.tz)<12?'AM':'PM',deer:['Buck','Doe'].includes(sp)?1:0,bucks:sp==='Buck'?1:0,does:sp==='Doe'?1:0,other:[],notes:v.notes,outcome:'Harvested',harvest:{species:sp,...meas,photos:ids},src:'user'};c.records.unshift(r);c.records.sort((a,b)=>b.t-a.t)}
+     else{Object.assign(r,{standId:v.stand,hunter:v.hunter,t:t2,notes:v.notes});r.harvest={...r.harvest,species:sp,...meas,photos:[...(r.harvest.photos||[]),...ids]}}
+     (c.wanted||[]).forEach(w=>{if(w.killId===r.id&&w.id!==v.wanted){w.killId=null;w.status='Wanted';w.edited=true}});
+     UI.prefWanted=null;const W=(c.wanted||[]).find(w=>w.id===v.wanted);if(W){Object.assign(W,{status:'Harvested',killId:r.id,killedBy:r.hunter,killedOn:ymdOf(r.t,c.tz),edited:true});setTimeout(()=>toast(`"${W.name}" is down!`),900)}
+     storePhotos(files,ids);toast(isNew?'Kill saved':'Saved');if(isNew)setTimeout(()=>burst(),120);
+   }});
+}
+async function storePhotos(files,ids){if(!files.length)return;for(let i=0;i<files.length;i++){await PhotoDB.put(ids[i],await shrinkImage(files[i]))}render();if(dlg.open)hydratePhotos(dlg)}
+function killDetail(c,r){
+  const ph=r.harvest.photos||[];
+  openDialog(`${kSpecies(r)}${kDet(r)?' · '+esc(kDet(r)):''}`,`
+   ${ph.length?`<div class="photos" style="margin-top:14px">${ph.map(id=>`<div class="ph"><img data-photo="${esc(id)}" alt="Kill photo"></div>`).join('')}</div>`:`<div class="ph" style="margin-top:14px;border-radius:6px">${killArt(kSpecies(r),hashStr(r.id))}</div>`}
+   <label for="kp" class="btn" style="margin-top:10px;width:100%">${I.photo} Add photos</label><input id="kp" type="file" accept="image/*" multiple class="sr" data-act="killPhotos" data-id="${esc(r.id)}">
+   <dl class="kv" style="margin-top:14px"><dt>Hunter</dt><dd>${esc(r.hunter||'—')}</dd><dt>Stand</dt><dd>${esc(standById(c,r.standId)?.name||'Other')}</dd><dt>When</dt><dd>${esc(fDayLong(r.t,c.tz))}, ${new Date(r.t).getFullYear()} · ${esc(fTime(r.t,c.tz))}</dd><dt>Season</dt><dd>${seasonLabel(seasonYearOf(ymdOf(r.t,c.tz)))}</dd>${r.notes?`<dt>Notes</dt><dd>${esc(r.notes)}</dd>`:''}</dl>
+   <div class="row" style="margin-top:16px"><button type="button" class="btn grow" data-act="editKill" data-id="${esc(r.id)}">${I.edit}Edit</button>${can(c,'admin')?`<button type="button" class="btn danger grow" data-act="delKill" data-id="${esc(r.id)}">Delete</button>`:''}</div>`);
+  hydratePhotos(dlg);
+}
+
+/* ---------- stand draw: poker chips ---------- */
+function drawState(c){
+  if(!UI.draw){const ns=nextSession(c);UI.draw={ymd:ns.ymd,ses:ns.ses,people:[c.me],method:'pull',phase:'setup',chips:{},order:[],picks:{},turn:0,guests:[]}}
+  return UI.draw;
+}
+function cryptoShuffle(a){a=[...a];for(let i=a.length-1;i>0;i--){const r=new Uint32Array(1);crypto.getRandomValues(r);const j=r[0]%(i+1);[a[i],a[j]]=[a[j],a[i]]}return a}
+function vDraw(){
+  const c=camp();const D=drawState(c);const today=ymdOf(now(),c.tz);const days=Array.from({length:7},(_,i)=>addDays(today,i));
+  const everyone=[...new Set([...c.members.map(m=>m.name),...D.guests])];
+  let body='';
+  if(D.phase==='setup'){
+    body=`<section class="card"><div><div>${`<label for="dday">Hunt</label><select id="dday" data-act="drawDay">${days.map(d=>`<option value="${d}" ${d===D.ymd?'selected':''}>${d===today?'Today':d===days[1]?'Tomorrow':''} ${esc(fDay(ymdDate(c,d),c.tz))}</option>`).join('')}</select>`}</div>
+     <div><label>Session</label><div class="seg" role="group">${['AM','PM'].map(s=>`<button data-act="drawSes" data-s="${s}" aria-pressed="${D.ses===s}">${s==='AM'?'Morning':'Evening'}</button>`).join('')}</div></div></div>
+     <label>Who's hunting? <span class="mut sm">· ${D.people.length} in</span></label>
+     ${famGroups(c).map(({f,ms})=>`<div class="famdraw"><div class="row sp nw"><b><i class="fdot big" style="background:${f.color}"></i>${esc(f.name)}</b><button class="btn ghost" data-act="drawFam" data-id="${esc(f.id)}">${ms.every(m=>D.people.includes(m.name))?'Clear':'Whole family'}</button></div>
+       <div class="chips">${ms.map(m=>`<label><input type="checkbox" data-act="drawWho" value="${esc(m.name)}" ${D.people.includes(m.name)?'checked':''}>${esc(m.name)}</label>`).join('')}</div></div>`).join('')}
+     ${D.guests.length?`<div class="chips" style="margin-top:8px">${D.guests.map(n=>`<label><input type="checkbox" data-act="drawWho" value="${esc(n)}" ${D.people.includes(n)?'checked':''}>${esc(n)} (guest)</label>`).join('')}</div>`:''}
+     <div class="row" style="margin-top:10px"><input id="guest" placeholder="Add a guest" style="flex:1 1 180px" aria-label="Guest name"><button class="btn" data-act="addGuest">${I.plus}Add</button></div>
+     <label>How are you drawing?</label><div class="seg" role="group">${[['pull','Pull chips here'],['enter','We pulled real chips']].map(([k,l])=>`<button data-act="drawMethod" data-k="${k}" aria-pressed="${D.method===k}">${l}</button>`).join('')}</div>
+     ${D.method==='enter'?`<div class="f3" style="margin-top:6px">${D.people.map(n=>`<div><label for="chip_${esc(n)}">${esc(n)}</label><input id="chip_${esc(n)}" class="chipin" data-n="${esc(n)}" type="number" inputmode="numeric" min="1" max="99" placeholder="#"></div>`).join('')}</div>`:''}
+    </section>
+    <div class="bag" style="margin-top:14px" aria-hidden="true">${D.people.map((n,i)=>pokerChip(null,i,false)).join('')||'<span style="color:var(--onslate)">Pick who’s hunting</span>'}</div>
+    <button class="btn big cu" data-act="${D.method==='pull'?'pullChips':'useChips'}" style="margin-top:14px" ${D.people.length<1?'disabled':''}>${D.method==='pull'?`${I.chip}Pull ${D.people.length} chips`:'Use these numbers'}</button>`;
+  }else{
+    const ns={ymd:D.ymd,ses:D.ses};const R=rankStands(c,D.ymd,D.ses,wxFor(c));
+    const taken=new Set(c.reservations.filter(r=>r.ymd===D.ymd&&r.session===D.ses).map(r=>r.standId));
+    const avail=R.all.filter(x=>!taken.has(x.stand.id)&&x.stand.condition!=='Unsafe'&&!(x.stand.crossing&&R.crossing.code==='bad')).sort((a,b)=>(b.fit??0)-(a.fit??0));
+    const cur=D.order[D.turn];
+    body=`<div class="bag ${D.justDrew?'shake':''}" id="bag">${D.order.map((o,i)=>`<div style="display:grid;justify-items:center;gap:6px;color:var(--onslate)">${pokerChip(o.chip,i,!D.justDrew,0)}<span class="sm" style="font-weight:700">${esc(o.name)}</span></div>`).join('')}</div>
+     <section class="sec" style="${D.justDrew?`animation-delay:${1200+D.order.length*450}ms`:''}"><div class="sech"><h2>Pick order</h2><span class="sm mut">${esc(sesLabel(c,D.ymd,D.ses))}</span></div>
+      <div class="list order">${D.order.map((o,i)=>{const pk=D.picks[o.name];return `<div class="drawrow ${i===D.turn&&D.phase==='picking'?'up':''}">${pokerChip(o.chip,i,true)}<div><b style="font-size:19px">${i+1}. ${famDot(c,o.name)}${esc(o.name)}</b><div class="sm ${pk?'':'mut'}">${pk===undefined?(i===D.turn?'Picking now…':'Waiting'):pk?'→ '+esc(standById(c,pk)?.name):'Passed'}</div></div>${i===D.turn&&D.phase==='picking'?`<button class="btn" data-act="drawPass">Pass</button>`:''}</div>`}).join('')}</div></section>
+     ${D.phase==='picking'?`<section class="sec" style="${D.justDrew?`animation-delay:${1400+D.order.length*450}ms`:''}"><div class="sech"><h2>${esc(cur.name)}, pick a stand</h2><span class="sm mut">best fit first</span></div>
+      <div class="list">${avail.slice(0,UI.drawAll?99:10).map(x=>`<div class="li"><div class="grow"><b><span class="tier ${esc(x.stand.tier)}">${esc(x.stand.tier)}</span>${esc(x.stand.name)}</b><div class="sm mut">${esc((x.reasons[0]||['',''])[1])}${x.stand.crossing?' · creek':''}</div></div>${x.fit!=null?`<div class="fit"><b>${x.fit}</b><small class="mut">fit</small></div>`:''}<button class="btn cu" data-act="drawTake" data-id="${esc(x.stand.id)}">Take it</button></div>`).join('')}</div>
+      ${avail.length>10&&!UI.drawAll?`<button class="btn ghost" data-act="drawAll">Show all ${avail.length} open stands</button>`:''}</section>`
+     :`<div class="status s-ok" style="margin-top:16px">${SI.ok}<div><b>Draw complete — stands reserved</b><span class="sm">Everyone's pick is now a reservation for ${esc(sesLabel(c,D.ymd,D.ses).toLowerCase())}, so the stand picker won't suggest them to anyone else.</span></div></div>`}
+     <button class="btn" data-act="drawReset" style="margin-top:14px">${D.phase==='done'?'New draw':'Start over'}</button>`;
+  }
+  const hist=c.draws.slice(0,5);
+  return shell('draw',`${head('Stand draw','Pull numbered chips for first pick, just like at camp. Lowest number picks first.')}${body}
+   ${hist.length?`<section class="sec"><div class="sech"><h2>Past draws</h2></div><div class="list">${hist.map(d=>`<div class="li"><div class="grow"><b>${esc(sesLabel(c,d.ymd,d.ses))}</b><div class="sm mut">${d.order.map((o,i)=>`${i+1}. ${esc(o.name)} → ${esc(standById(c,d.picks[o.name])?.name||'pass')}`).join(' · ')}</div></div></div>`).join('')}</div></section>`:''}`);
+}
+function finishDraw(c){
+  const D=UI.draw;D.phase='done';setTimeout(()=>burst(),150);
+  c.draws.unshift({id:newId('dr'),ymd:D.ymd,ses:D.ses,order:D.order,picks:{...D.picks},method:D.method,at:now(),src:'user'});
+}
+
+/* ================= v0.7: invites, camp history, motion ================= */
+
+/* ---------- invites ---------- */
+const INV_ALPH='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function inviteCode(){const a=new Uint32Array(6);crypto.getRandomValues(a);return [...a].map(x=>INV_ALPH[x%INV_ALPH.length]).join('')}
+const fmtCode=k=>k.slice(0,3)+'-'+k.slice(3);
+function appBase(c){const u=(c.appUrl||'').trim();if(u)return u.replace(/#.*$/,'');return location.origin+location.pathname}
+const inviteLink=(c,inv)=>appBase(c)+'#join-'+inv.code;
+const inviteMsg=(c,inv)=>`You're invited to ${c.name} on BuckBase${inv.note?' ('+inv.note+')':''}. Tap to join: ${inviteLink(c,inv)} — or enter code ${fmtCode(inv.code)}.`;
+function inviteState(inv){if(inv.revoked)return 'Revoked';if(inv.expires&&inv.expires<now())return 'Expired';if(inv.max&&inv.uses>=inv.max)return 'Used up';return 'Active'}
+function findInvite(code){code=(code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');for(const c of STORE.camps){const inv=(c.invites||[]).find(i=>i.code===code);if(inv)return {c,inv}}return null}
+function inviteDialog(c){
+  openDialog('Invite to '+c.name,`
+   ${fld('note','Who is it for? (optional)','','text','placeholder="e.g. Jake + his son"')}
+   <div class="f2"><div>${sel('role','They join as',[['Member','Member'],['Admin','Admin']],'Member')}</div><div>${sel('exp','Link expires',[['7','In 7 days'],['30','In 30 days'],['0','Never']],'7')}</div></div>
+   ${c.families.length?sel('fam','Their family',[['','Not set'],...c.families.map(f=>[f.id,f.name])],''):''}
+   ${sel('max','How many people can use it',[['1','Just one person'],['5','Up to 5'],['0','Anyone with the link']],'1')}
+   ${fld('appUrl','BuckBase web address',c.appUrl||'','url','placeholder="https://buckbase.pages.dev"')}
+   <p class="hint">The address people will open. Set it once you're on Cloudflare; until then the link uses this page's address.</p>`,
+   {submit:'Create invite link',onSubmit:v=>{
+     if(v.appUrl&&!/^https:\/\//i.test(v.appUrl))throw Error('The web address should start with https://');
+     c.appUrl=v.appUrl.trim();
+     const inv={code:inviteCode(),familyId:v.fam||'',role:v.role,note:v.note.trim(),by:c.me,created:now(),expires:+v.exp?now()+(+v.exp)*DAY:0,max:+v.max,uses:0,src:'user'};
+     c.invites.unshift(inv);save();dlg.close();shareInvite(c,inv);return false;
+   }});
+}
+function shareInvite(c,inv){
+  const msg=inviteMsg(c,inv),link=inviteLink(c,inv);
+  openDialog('Send the invite',`
+   <div class="invcode" aria-label="Invite code ${esc(fmtCode(inv.code))}">${fmtCode(inv.code).split('').map((ch,i)=>`<span style="animation-delay:${i*60}ms">${esc(ch)}</span>`).join('')}</div>
+   <p class="mut sm" style="text-align:center">${esc(inv.role)} · ${inv.expires?'expires '+esc(fDay(inv.expires,c.tz)):'never expires'} · ${inv.max?inv.max+' use'+(inv.max>1?'s':''):'unlimited'}</p>
+   <div class="qr" id="qr" aria-hidden="true"></div>
+   <label for="invmsg">Message</label><textarea id="invmsg" readonly rows="4">${esc(msg)}</textarea>
+   <div class="row dbtns" style="margin-top:10px">
+    <a class="btn cu" href="sms:?&body=${encodeURIComponent(msg)}">${I.chat}Text it</a>
+    <button type="button" class="btn pri" data-act="copyText" data-t="${esc(msg)}">Copy message</button>
+    <button type="button" class="btn" data-act="copyText" data-t="${esc(link)}">Copy link</button></div>
+   <p class="hint">"Text it" opens your phone's Messages app. If it doesn't, copy the message and paste it into a text or group chat. They can also scan the code above at camp.</p>
+   ${statusBox('unk','Works on this device until the server is up','Right now the link only opens in this browser. Once BuckBase runs on Cloudflare with its database, the same link works on anyone\'s phone.')}`);
+  try{if(window.qrcode){const q=qrcode(0,'M');q.addData(link);q.make();$('#qr').innerHTML=q.createSvgTag({cellSize:5,margin:2,scalable:true})}}catch(e){}
+}
+function vJoin(code){
+  const f=findInvite(code);const st=f&&inviteState(f.inv);
+  const body=!f?`<h1>Invite not found</h1><p class="mut" style="margin:12px 0 20px">This invite isn't on this device. In the current version, invite links only work in the browser that made them — once BuckBase is running on Cloudflare, they'll work from any phone.</p>`
+   :st!=='Active'?`<h1>This invite is ${esc(st.toLowerCase())}</h1><p class="mut" style="margin:12px 0 20px">Ask someone at ${esc(f.c.name)} to send a new link.</p>`
+   :`<p class="mut">You're invited to</p><h1 style="margin:4px 0 6px">${esc(f.c.name)}</h1><p class="mut">${esc(f.c.place||'')} · ${f.c.members.length} members · invited by ${esc(f.inv.by)}</p>
+     <form id="joinform" style="margin-top:20px"><label for="jn">Your name as the camp knows you</label><input id="jn" required maxlength="40" autocomplete="name" placeholder="e.g. Jake Carter">
+     <button class="btn big cu" type="submit" style="margin-top:16px">Join ${esc(f.c.name)}</button></form>`;
+  return `<div class="login"><div class="art"><canvas class="wind" data-deg="315" data-mph="7" aria-hidden="true"></canvas>${instrument()}</div><div class="form"><a class="mark" href="#login" style="margin-bottom:28px">${logo()}<span>Buck<b>Base</b></span></a>${body}<a class="btn ghost" href="#login" style="margin-top:10px">Go to BuckBase</a></div></div>`;
+}
+
+/* ---------- camp history ---------- */
+
+const initials=n=>n.replace(/[^A-Za-z ]/g,'').split(' ').filter(Boolean).map(x=>x[0]).join('').slice(0,2).toUpperCase()||'?';
+function memberStats(c,m){
+  const ks=allKills(c).filter(r=>r.hunter===m.name);const sy=seasonYearOf(m.since||ymdOf(now(),c.tz)),cy=seasonYearOf(ymdOf(now(),c.tz));
+  const bucks=ks.filter(r=>kSpecies(r)==='Buck').map(r=>({r,...hst(r.harvest)})).sort((a,b)=>(b.pts||0)-(a.pts||0)||(b.lb||0)-(a.lb||0));
+  return {ks,seasons:cy-sy+1,best:bucks[0],sits:c.records.filter(r=>r.kind==='sit'&&r.hunter===m.name).length};
+}
+function campRecords(c){
+  const ks=allKills(c).map(r=>({r,...hst(r.harvest),sp:kSpecies(r)}));
+  const top=(f,sort)=>ks.filter(f).sort(sort)[0];
+  const out=[];
+  const bb=top(x=>x.sp==='Buck'&&x.pts,(a,b)=>b.pts-a.pts||(b.lb||0)-(a.lb||0));if(bb)out.push(['Biggest buck',`${bb.pts} pt`,bb.r]);
+  const hb=top(x=>x.sp==='Buck'&&x.lb,(a,b)=>b.lb-a.lb);if(hb)out.push(['Heaviest buck',`${hb.lb} lb`,hb.r]);
+  const hd=top(x=>x.sp==='Doe'&&x.lb,(a,b)=>b.lb-a.lb);if(hd)out.push(['Heaviest doe',`${hd.lb} lb`,hd.r]);
+  const hh=top(x=>x.sp==='Hog'&&x.lb,(a,b)=>b.lb-a.lb);if(hh)out.push(['Biggest hog',`${hh.lb} lb`,hh.r]);
+  return out;
+}
+function vHistory(){
+  const c=camp();const ks=allKills(c);const cy=seasonYearOf(ymdOf(now(),c.tz));
+  const founded=c.founded||(ks.length?seasonYearOf(ymdOf(ks[ks.length-1].t,c.tz)):cy);
+  const bySeason={};ks.forEach(r=>{const y=seasonYearOf(ymdOf(r.t,c.tz));(bySeason[y]=bySeason[y]||[]).push(r)});
+  const years=Object.keys(bySeason).map(Number).sort((a,b)=>b-a);const mx=Math.max(1,...years.map(y=>bySeason[y].length));
+  const tally=(arr,k)=>{const o={};arr.forEach(r=>{const v=k(r);if(v)o[v]=(o[v]||0)+1});return Object.entries(o).sort((a,b)=>b[1]-a[1])[0]};
+  const recs=campRecords(c);
+  const mem=[...c.members].sort((a,b)=>(a.since||'').localeCompare(b.since||''));
+  const age=Math.max(1,cy-founded+1);
+  // timeline
+  const tl=[[`${founded}-08-01`,`${c.name} founded`,'Camp starts its first season.','found']];
+  mem.forEach(m=>tl.push([m.since,`${m.name} joined`,m.note||m.role,'join']));
+  recs.forEach(([t,v,r])=>tl.push([ymdOf(r.t,c.tz),`${t}: ${v}`,`${r.hunter} at ${standById(c,r.standId)?.name||'camp'}`,'rk']));
+  const bestS=years.slice().sort((a,b)=>bySeason[b].length-bySeason[a].length)[0];if(bestS!=null)tl.push([`${bestS+1}-02-15`,`Best season: ${seasonLabel(bestS)}`,`${bySeason[bestS].length} kills`,'season']);
+  c.projects.filter(p=>p.status==='Done').forEach(p=>tl.push([p.due||ymdOf(p.created,c.tz),`Done: ${p.title}`,p.assignee||'','pj']));
+  tl.sort((a,b)=>a[0].localeCompare(b[0]));
+  return shell('history',`${head(c.name,`Camp history · est. ${founded} · ${age} season${age>1?'s':''}`)}
+  <div class="stats"><div class="card"><div class="num n2" data-count="${age}">${age}</div><div class="mut sm">seasons</div></div><div class="card"><div class="num n2" data-count="${c.members.length}">${c.members.length}</div><div class="mut sm">members</div></div>
+   <div class="card"><div class="num n2" data-count="${ks.length}">${ks.length}</div><div class="mut sm">kills logged</div></div><div class="card"><div class="num n2" data-count="${ks.filter(r=>kSpecies(r)==='Buck').length}">${ks.filter(r=>kSpecies(r)==='Buck').length}</div><div class="mut sm">bucks</div></div>
+   <div class="card"><div class="num n2" data-count="${c.records.filter(r=>r.kind==='sit').length}">${c.records.filter(r=>r.kind==='sit').length}</div><div class="mut sm">hunts logged</div></div></div>
+  <section class="sec"><div class="sech"><h2>Members</h2>${can(c,'admin')?`<button class="btn" data-act="invite">${I.plus}Invite by text</button>`:''}</div>
+   ${famGroups(c).map(({f,ms})=>`<h3 class="famh"><i class="fdot big" style="background:${f.color}"></i>${esc(f.name)} <span class="sm mut">· ${ms.length}</span></h3><div class="mgrid">${[...ms].sort((a,b)=>(a.since||'').localeCompare(b.since||'')).map((m,i)=>memberCard(c,m,i)).join('')}</div>`).join('')}
+   <p class="sm mut" style="margin-top:6px">The ring is how much of the camp's history each member has been part of. <a href="#families">Manage families</a> · <a href="#fame">Hall of Fame</a></p></section>
+  ${recs.length?`<section class="sec"><div class="sech"><h2>Camp records</h2><a href="#kills">All kills</a></div><div class="grid2">${recs.map(([t,v,r])=>`<button class="card rec" data-act="kill" data-id="${esc(r.id)}"><div class="mut sm">${esc(t)}</div><div class="num n1">${esc(v)}</div><div>${esc(r.hunter)} · ${esc(standById(c,r.standId)?.name||'—')}</div><div class="sm mut">${esc(fDay(r.t,c.tz))}, ${new Date(r.t).getFullYear()}</div></button>`).join('')}</div></section>`:''}
+  <section class="sec"><div class="sech"><h2>Season by season</h2></div><div class="bars">${years.map(y=>{const a=bySeason[y];const th=tally(a,r=>r.hunter),ts=tally(a,r=>standById(c,r.standId)?.name);const n=s=>a.filter(r=>kSpecies(r)===s).length;
+    return `<div class="bar hist"><span><b>${seasonLabel(y)}</b></span><div><div class="tr"><i style="width:${100*a.length/mx}%"></i></div><div class="sm mut">${[['Buck','buck','bucks'],['Doe','doe','does'],['Hog','hog','hogs']].filter(([k])=>n(k)).map(([k,a,b])=>`${n(k)} ${n(k)===1?a:b}`).join(' · ')}${th?` · top: ${esc(th[0])}`:''}${ts?` · ${esc(ts[0])}`:''}</div></div><span class="v">${a.length}</span></div>`}).join('')||'<div class="empty">No kills logged yet.</div>'}</div></section>
+  <section class="sec"><div class="sech"><h2>Timeline</h2></div><ol class="tl">${tl.map(([d,t,sub,k])=>`<li class="${k}"><span class="tld">${esc(d.slice(0,4))}</span><div><b>${esc(t)}</b>${sub?`<div class="sm mut">${esc(sub)}</div>`:''}</div></li>`).join('')}</ol></section>`);
+}
+function memberDialog(c,m){
+  const st=memberStats(c,m);
+  openDialog(m.name,`<p class="mut" style="margin-top:12px">${famOf(c,m.name)?famDot(c,m.name)+esc(famOf(c,m.name).name)+' family · ':''}${esc(m.role)} · member since ${esc(fmtr('UTC',{month:'long',year:'numeric'}).format(new Date(m.since+'T12:00Z')))} · ${st.seasons} seasons</p>
+   <div class="stats" style="margin-top:12px"><div class="card"><div class="num n2">${st.ks.length}</div><div class="sm mut">kills</div></div><div class="card"><div class="num n2">${st.ks.filter(r=>kSpecies(r)==='Buck').length}</div><div class="sm mut">bucks</div></div><div class="card"><div class="num n2">${st.sits}</div><div class="sm mut">hunts logged</div></div></div>
+   ${st.ks.length?`<h3 style="margin-top:16px">Kills</h3><div class="list" style="margin-top:8px">${st.ks.slice(0,12).map(r=>`<button type="button" class="li" data-act="kill" data-id="${esc(r.id)}" style="width:100%;border:0;background:none;text-align:left;cursor:pointer"><div class="grow"><b>${esc(kSpecies(r))}</b>${r.harvest.detail?' · '+esc(r.harvest.detail):''}<div class="sm mut">${esc(fDay(r.t,c.tz))}, ${new Date(r.t).getFullYear()} · ${esc(standById(c,r.standId)?.name||'—')}</div></div></button>`).join('')}</div>`:''}
+   ${can(c,'admin')?`<details class="more" style="margin-top:12px"><summary>Edit member</summary><form id="mf">${fld('mname','Name',m.name,'text','required')}${sel('mrole','Role',['Member','Admin'],m.role)}${sel('mfam','Family',[['','None'],...c.families.map(f=>[f.id,f.name])],m.familyId||'')}${fld('msince','Member since',m.since,'date')}
+     <div class="row" style="margin-top:12px"><button type="button" class="btn pri grow" data-act="saveMember" data-id="${esc(m.id)}">Save</button>${m.name!==c.me?`<button type="button" class="btn danger grow" data-act="removeMember" data-id="${esc(m.id)}">Remove from camp</button>`:''}</div></form></details>`:''}`);
+}
+
+/* ---------- motion helpers ---------- */
+const RM=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+function windParticles(cv){
+  if(RM()||cv._on)return;cv._on=true;const ctx=cv.getContext('2d');if(!ctx)return;
+  const deg=(+cv.dataset.deg+180)%360*Math.PI/180,mph=Math.max(2,+cv.dataset.mph||5);
+  const vx=Math.sin(deg),vy=-Math.cos(deg),sp=18+mph*7;let W=0,H=0,pts=[];
+  const size=()=>{const r=cv.getBoundingClientRect(),dp=Math.min(2,devicePixelRatio||1);W=r.width;H=r.height;cv.width=W*dp;cv.height=H*dp;ctx.setTransform(dp,0,0,dp,0,0);
+    pts=Array.from({length:Math.round(W*H/2600)},()=>({x:Math.random()*W,y:Math.random()*H,l:.4+Math.random()*.6,a:Math.random()}))};
+  size();const ro=new ResizeObserver(size);ro.observe(cv);let last=performance.now();
+  const col=getComputedStyle(cv).color||'#fff';
+  const tick=t=>{if(!cv.isConnected){ro.disconnect();return}const dt=Math.min(.05,(t-last)/1000);last=t;ctx.clearRect(0,0,W,H);ctx.strokeStyle=col;ctx.lineCap='round';
+    for(const p of pts){const s=sp*p.l*(1+.25*Math.sin(t/700+p.a*6));p.x+=vx*s*dt;p.y+=vy*s*dt;
+      if(p.x<-20)p.x=W+20;if(p.x>W+20)p.x=-20;if(p.y<-20)p.y=H+20;if(p.y>H+20)p.y=-20;
+      const L=4+10*p.l;ctx.globalAlpha=.12+.3*p.l;ctx.lineWidth=1+p.l;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.x-vx*L,p.y-vy*L);ctx.stroke()}
+    requestAnimationFrame(tick)};requestAnimationFrame(tick);
+}
+function burst(x,y){
+  if(RM())return;x=x??innerWidth/2;y=y??innerHeight*.6;const cols=['var(--cu)','var(--ink)','var(--ok)','#D9E0E7'];
+  for(let i=0;i<34;i++){const d=document.createElement('span');d.className='spark';d.style.left=x+'px';d.style.top=y+'px';d.style.background=cols[i%4];const sz=3+Math.random()*6;d.style.width=d.style.height=sz+'px';document.body.appendChild(d);
+    const a=Math.random()*Math.PI*2,r=60+Math.random()*140;d.animate([{transform:'translate(-50%,-50%) scale(1)',opacity:1},{transform:`translate(calc(-50% + ${Math.cos(a)*r}px),calc(-50% + ${Math.sin(a)*r+60}px)) scale(.3)`,opacity:0}],{duration:900+Math.random()*500,easing:'cubic-bezier(.15,.7,.3,1)'}).onfinish=()=>d.remove()}
+}
+let _cd=null,_io=null;
+function motionAfterRender(){
+  // live countdowns
+  clearInterval(_cd);const cds=document.querySelectorAll('[data-until]');
+  if(cds.length){const upd=()=>cds.forEach(el=>{let s=Math.max(0,Math.floor((+el.dataset.until-Date.now())/1000));const d=Math.floor(s/86400);s%=86400;const h=Math.floor(s/3600);s%=3600;const m=Math.floor(s/60);s%=60;
+    el.innerHTML=`${d?`<b>${d}</b>d `:''}<b>${String(h).padStart(2,'0')}</b>h <b>${String(m).padStart(2,'0')}</b>m <b>${String(s).padStart(2,'0')}</b>s`});upd();_cd=setInterval(upd,1000)}
+  document.querySelectorAll('canvas.wind').forEach(windParticles);
+  if(RM())return;
+  // reveal on scroll
+  _io&&_io.disconnect();
+  _io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');_io.unobserve(e.target)}}),{rootMargin:'0px 0px -8% 0px'});
+  document.querySelectorAll('main .sec,main .res,.scard,.kcard,.month,.proj,.tl li,.mcard,.rec').forEach(el=>{if(el.getBoundingClientRect().top>innerHeight*.95){el.classList.add('rv');_io.observe(el)}});
+}
+/* button ripple + card tilt (pointer devices) */
+document.addEventListener('pointerdown',e=>{const b=e.target.closest('.btn,.tile,.squick a');if(!b||RM())return;const r=b.getBoundingClientRect();const s=document.createElement('span');s.className='ripple';const d=Math.max(r.width,r.height)*2;
+  s.style.width=s.style.height=d+'px';s.style.left=(e.clientX-r.left-d/2)+'px';s.style.top=(e.clientY-r.top-d/2)+'px';b.appendChild(s);setTimeout(()=>s.remove(),650)});
+document.addEventListener('pointermove',e=>{if(e.pointerType!=='mouse'||RM())return;const k=e.target.closest('.kcard,.mcard,.rec');document.querySelectorAll('.tilt').forEach(x=>{if(x!==k){x.classList.remove('tilt');x.style.transform=''}});if(!k)return;
+  const r=k.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;k.classList.add('tilt');k.style.transform=`perspective(800px) rotateY(${x*7}deg) rotateX(${-y*7}deg) translateY(-3px)`});
+
+/* ================= v0.8: families, Hall of Fame, Wanted board ================= */
+
+/* ---------- families ---------- */
+const famOf=(c,name)=>{const m=c.members.find(x=>x.name===name);return m&&c.families.find(f=>f.id===m.familyId)};
+const famColor=(c,name)=>famOf(c,name)?.color||'var(--ink2)';
+const famDot=(c,name)=>`<i class="fdot" style="background:${famColor(c,name)}"></i>`;
+function famGroups(c){
+  const g=c.families.map(f=>({f,ms:c.members.filter(m=>m.familyId===f.id)}));
+  const none=c.members.filter(m=>!c.families.some(f=>f.id===m.familyId));
+  if(none.length)g.push({f:{id:'',name:'No family set',color:'var(--line2)'},ms:none});
+  return g.filter(x=>x.ms.length||x.f.id);
+}
+function familyDialog(c,f){
+  const isNew=!f;f=f||{name:'',color:CHIPC[c.families.length%CHIPC.length]};
+  openDialog(isNew?'Add a family':'Edit family',`${fld('name','Family name',f.name,'text','required maxlength="40" placeholder="e.g. Hebert"')}
+   <label>Color</label><div class="chips">${CHIPC.map(col=>`<label class="swatch"><input type="radio" name="color" value="${col}" ${col===f.color?'checked':''}><i style="background:${col}"></i></label>`).join('')}</div>
+   ${!isNew?`<label>Members</label><div class="chips">${c.members.map(m=>`<label><input type="checkbox" name="mem" data-multi value="${esc(m.id)}" ${m.familyId===f.id?'checked':''}>${esc(m.name)}</label>`).join('')}</div>`:''}`,
+   {submit:isNew?'Add family':'Save',extra:!isNew?`<button type="button" class="btn danger" data-act="delFamily" data-id="${esc(f.id)}" style="margin-top:18px;width:100%">Delete family</button>`:'',onSubmit:v=>{
+     if(!v.name.trim())throw Error('Name the family.');
+     if(isNew){c.families.push({id:newId('f'),name:v.name.trim(),color:v.color||f.color,src:'user'})}
+     else{Object.assign(f,{name:v.name.trim(),color:v.color||f.color,edited:true});const ids=v['mem[]']||[];c.members.forEach(m=>{if(ids.includes(m.id)){m.familyId=f.id;m.edited=true}else if(m.familyId===f.id){m.familyId='';m.edited=true}})}
+     toast('Family saved');
+   }});
+}
+
+/* ---------- Hall of Fame ---------- */
+function fameData(c,scope){
+  const cy=seasonYearOf(ymdOf(now(),c.tz));
+  const inScope=r=>scope==='all'||seasonYearOf(ymdOf(r.t,c.tz))===cy;
+  const ks=allKills(c).filter(inScope).map(r=>({r,...hst(r.harvest),sp:kSpecies(r)}));
+  const sits=c.records.filter(r=>r.kind==='sit'&&inScope(r));
+  const by=(arr,key)=>{const o={};arr.forEach(x=>{const k=key(x);if(k)(o[k]=o[k]||[]).push(x)});return o};
+  const kH=by(ks,x=>x.r.hunter),sH=by(sits,x=>x.hunter);
+  const board=(rows,fmt,min=1)=>rows.filter(x=>x.v>=min&&x.v!=null).sort((a,b)=>b.v-a.v||(b.n||0)-(a.n||0)).slice(0,5).map(x=>({...x,label:fmt(x)}));
+  const mostKills=board(Object.entries(kH).map(([h,a])=>({h,v:a.length})),x=>`${x.v} kill${x.v>1?'s':''}`);
+  const mostBucks=board(Object.entries(kH).map(([h,a])=>({h,v:a.filter(x=>x.sp==='Buck').length})),x=>`${x.v} buck${x.v>1?'s':''}`);
+  const avgPts=board(Object.entries(kH).map(([h,a])=>{const b=a.filter(x=>x.sp==='Buck'&&x.pts);return {h,v:b.length>=2?+(avg(b.map(x=>x.pts))).toFixed(1):null,n:b.length}}),x=>`${x.v} pts avg · ${x.n} bucks`);
+  const rate=board(Object.entries(sH).map(([h,a])=>{const k=a.filter(x=>x.harvest).length;return {h,v:a.length>=5?+(k/a.length).toFixed(2):null,n:a.length,k}}),x=>`${x.k} in ${x.n} hunts · ${Math.round(x.v*100)}%`,0.0001);
+  const seenRate=board(Object.entries(sH).map(([h,a])=>({h,v:a.length>=5?+(avg(a.map(x=>x.deer||0))).toFixed(1):null,n:a.length})),x=>`${x.v} deer/hunt · ${x.n} hunts`,0.0001);
+  const ironman=board(Object.entries(sH).map(([h,a])=>({h,v:a.length})),x=>`${x.v} hunts logged`);
+  // streaks: kills in the last 30 days; consecutive hunts seeing deer (most recent run)
+  const t30=now()-30*DAY;
+  const hot=board(Object.entries(by(allKills(c).filter(r=>r.t>=t30),r=>r.hunter)).map(([h,a])=>({h,v:a.length})),x=>`${x.v} kill${x.v>1?'s':''} in 30 days`,2);
+  const run=Object.entries(by(c.records.filter(r=>r.kind==='sit').sort((a,b)=>b.t-a.t),r=>r.hunter)).map(([h,a])=>{let n=0;for(const x of a){if(x.deer>0)n++;else break}return {h,v:n}});
+  const seeing=board(run,x=>`${x.v} hunts in a row seeing deer`,3);
+  // records
+  const top=(f,k)=>ks.filter(f).sort((a,b)=>(b[k]||0)-(a[k]||0))[0];
+  const records=[['Most points',top(x=>x.sp==='Buck'&&x.pts,'pts'),x=>`${x.pts} pt`],['Heaviest buck',top(x=>x.sp==='Buck'&&x.lb,'lb'),x=>`${x.lb} lb`],
+    ['Widest spread',top(x=>x.sp==='Buck'&&x.spread,'spread'),x=>`${x.spread}″`],['Heaviest doe',top(x=>x.sp==='Doe'&&x.lb,'lb'),x=>`${x.lb} lb`],['Biggest hog',top(x=>x.sp==='Hog'&&x.lb,'lb'),x=>`${x.lb} lb`]].filter(x=>x[1]);
+  // families
+  const fam=c.families.map(f=>{const names=c.members.filter(m=>m.familyId===f.id).map(m=>m.name);const fk=ks.filter(x=>names.includes(x.r.hunter));const fs=sits.filter(x=>names.includes(x.hunter));
+    const bucks=fk.filter(x=>x.sp==='Buck');return {f,n:names.length,kills:fk.length,bucks:bucks.length,best:bucks.sort((a,b)=>(b.pts||0)-(a.pts||0))[0],hunts:fs.length,per:names.length?fk.length/names.length:0,
+      avgPts:bucks.filter(x=>x.pts).length?avg(bucks.filter(x=>x.pts).map(x=>x.pts)):null}}).sort((a,b)=>b.kills-a.kills||b.bucks-a.bucks);
+  // rookie: joined in the last two seasons
+  const rook=board(c.members.filter(m=>seasonYearOf(m.since)>=cy-1).map(m=>({h:m.name,v:(kH[m.name]||[]).length})),x=>`${x.v} kill${x.v>1?'s':''}`);
+  return {cy,ks,mostKills,mostBucks,avgPts,rate,seenRate,ironman,hot,seeing,records,fam,rook};
+}
+function vFame(){
+  const c=camp();const scope=UI.fame||'season';const D=fameData(c,scope);
+  const who=h=>`${famDot(c,h)}${esc(h)}`;
+  const lb=(title,sub,rows,ic)=>`<div class="card lboard"><div class="row sp nw"><h3>${title}</h3>${ic||''}</div>${sub?`<p class="sm mut">${sub}</p>`:''}
+    ${rows.length?`<ol class="lrows">${rows.map((x,i)=>`<li class="${i===0?'gold':''}" style="--w:${Math.max(6,100*x.v/rows[0].v)}%;--i:${i}"><span class="rk">${i+1}</span><span class="nm">${who(x.h)}</span><span class="vl">${esc(x.label)}</span></li>`).join('')}</ol>`:'<p class="mut sm" style="margin-top:8px">Not enough data yet.</p>'}</div>`;
+  const champ=D.mostKills[0],champF=D.fam[0];
+  const fmax=Math.max(1,...D.fam.map(x=>x.kills));
+  return shell('fame',`${head('Hall of Fame',scope==='season'?`${seasonLabel(D.cy)} season so far`:'Every season on record')}
+  <div class="seg" role="group" aria-label="Range"><button data-act="fame" data-k="season" aria-pressed="${scope==='season'}">This season</button><button data-act="fame" data-k="all" aria-pressed="${scope==='all'}">All time</button></div>
+  ${champ||champF&&champF.kills?`<section class="podium">${champ?`<div class="crown"><div class="medal">${logo()}</div><div><div class="sm">Top gun</div><div class="num" style="font-size:clamp(26px,6vw,38px)">${esc(champ.h)}</div><div class="sm">${esc(champ.label)}${famOf(c,champ.h)?' · '+esc(famOf(c,champ.h).name)+' family':''}</div></div></div>`:''}
+    ${champF&&champF.kills?`<div class="crown"><div class="medal" style="background:${champF.f.color}">${esc(champF.f.name[0])}</div><div><div class="sm">Family Cup leader</div><div class="num" style="font-size:clamp(26px,6vw,38px)">${esc(champF.f.name)}</div><div class="sm">${champF.kills} kills · ${champF.bucks} bucks</div></div></div>`:''}</section>`:''}
+  <section class="sec"><div class="sech"><h2>Family Cup</h2><a href="#families">Families</a></div>
+   <div class="fcup">${D.fam.map((x,i)=>`<div class="frow" style="--i:${i}"><div class="fname"><i class="fdot big" style="background:${x.f.color}"></i><b>${esc(x.f.name)}</b><span class="sm mut">${x.n} members</span></div>
+     <div class="ftrack"><i style="width:${100*x.kills/fmax}%;background:${x.f.color}"><b>${x.kills}</b></i></div>
+     <div class="sm mut fmeta">${x.bucks} buck${x.bucks===1?'':'s'}${x.avgPts?` · ${x.avgPts.toFixed(1)} avg pts`:''}${x.best&&x.best.pts?` · best ${x.best.pts} pt (${esc(x.best.r.hunter)})`:''} · ${x.per.toFixed(1)} kills per member · ${x.hunts} hunts logged</div></div>`).join('')}</div></section>
+  ${D.records.length?`<section class="sec"><div class="sech"><h2>Records ${scope==='season'?'this season':'— all time'}</h2></div><div class="recs">${D.records.map(([t,x,f],i)=>`<button class="card rec" data-act="kill" data-id="${esc(x.r.id)}" style="--i:${i}"><div class="mut sm">${esc(t)}</div><div class="num n1">${esc(f(x))}</div><div>${who(x.r.hunter)}</div><div class="sm mut">${esc(standById(c,x.r.standId)?.name||'—')} · ${esc(fDay(x.r.t,c.tz))}, ${new Date(x.r.t).getFullYear()}</div></button>`).join('')}</div></section>`:''}
+  <section class="sec"><div class="sech"><h2>Hot right now</h2><span class="sm mut">last 30 days · all seasons</span></div><div class="grid2">
+   ${lb('On a hot streak','Most kills in the last 30 days (2 or more).',D.hot,`<span class="flame" aria-hidden="true"></span>`)}
+   ${lb('Seeing deer','Current run of logged hunts with deer seen (3 or more).',D.seeing)}</div></section>
+  <section class="sec"><div class="sech"><h2>Leaderboards</h2></div><div class="grid2">
+   ${lb('Most kills','',D.mostKills)}${lb('Most bucks','',D.mostBucks)}
+   ${lb('Average antler points','Per buck, hunters with 2+ bucks.',D.avgPts)}
+   ${lb('Kills per hunt','Kills ÷ hunts logged in BuckBase, 5+ hunts. Only counts hunts that were logged.',D.rate)}
+   ${lb('Deer seen per hunt','Average deer seen on logged hunts, 5+ hunts.',D.seenRate)}
+   ${lb('Most dedicated','Most hunts logged.',D.ironman)}
+   ${lb('Rookie of the year','Joined in the last two seasons.',D.rook)}</div></section>
+  <p class="sm mut" style="margin-top:14px">Rankings use what's logged in BuckBase. Hunts from before the camp started logging don't count toward per-hunt rates.</p>`);
+}
+function vFamilies(){
+  const c=camp();const G=famGroups(c);
+  return shell('families',`${head('Families',`${c.families.length} families · ${c.members.length} members`,'fame','Hall of Fame')}
+   ${can(c,'admin')?`<div class="row"><button class="btn cu" data-act="editFamily" data-id="">${I.plus}Add family</button><button class="btn" data-act="invite">${I.chat}Invite by text</button></div>`:''}
+   ${G.map(({f,ms})=>{const ks=allKills(c).filter(r=>ms.some(m=>m.name===r.hunter));
+     return `<section class="sec famsec" style="--fc:${f.color}"><div class="sech"><h2><i class="fdot big" style="background:${f.color}"></i>${esc(f.name)}</h2>${f.id&&can(c,'admin')?`<button class="btn ghost" data-act="editFamily" data-id="${esc(f.id)}">Edit</button>`:''}</div>
+      <p class="sm mut">${ms.length} member${ms.length===1?'':'s'} · ${ks.length} kills all time · since ${esc(String(Math.min(...ms.map(m=>+(m.since||'9999').slice(0,4)))))}</p>
+      <div class="mgrid" style="margin-top:10px">${ms.map((m,i)=>memberCard(c,m,i)).join('')}</div></section>`}).join('')}`);
+}
+function memberCard(c,m,i){
+  const cy=seasonYearOf(ymdOf(now(),c.tz));const age=Math.max(1,cy-(c.founded||cy)+1);const st=memberStats(c,m);const frac=Math.min(1,st.seasons/age);const col=famColor(c,m.name);
+  return `<button class="mcard" data-act="member" data-id="${esc(m.id)}" style="animation-delay:${Math.min(i,10)*45}ms"><span class="av"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29" fill="none" stroke="var(--line)" stroke-width="4"/><circle class="arc" cx="32" cy="32" r="29" fill="none" stroke="${col}" stroke-width="4" stroke-linecap="round" pathLength="100" style="stroke-dasharray:${(frac*100).toFixed(1)} 100"/></svg><b>${esc(initials(m.name))}</b></span>
+   <span><b class="mn">${esc(m.name)}</b><span class="sm mut">${esc(m.role)}${m.note?' · '+esc(m.note):''}</span><span class="sm">Since ${esc(fmtr('UTC',{month:'short',year:'numeric'}).format(new Date(m.since+'T12:00Z')))} · ${st.seasons} season${st.seasons>1?'s':''}</span>
+   <span class="sm"><b>${st.ks.length}</b> kill${st.ks.length===1?'':'s'}${st.best&&st.best.pts?` · best ${st.best.pts} pt`:''}</span></span></button>`;
+}
+
+/* ---------- Wanted board ---------- */
+function wSightings(c,w){
+  const cam=w.buckId?c.records.filter(r=>r.kind==='camera'&&r.buckId===w.buckId).map(r=>({id:r.id,t:r.t,standId:r.standId,by:'camera',note:(c.cameras.find(k=>k.id===r.cameraId)||{}).name||'Camera',cam:true})):[];
+  return [...(w.sightings||[]),...cam].sort((a,b)=>b.t-a.t);
+}
+function antlerArt(pts=8,seed=1){
+  // dotted-line rack, drawn from a point count — a field sketch, not a photo
+  const side=Math.max(2,Math.round(pts/2));const r=rng(seed);let d='';
+  for(const sgn of[-1,1]){const bx=150+sgn*14;
+    d+=`<path d="M${bx} 170 C ${bx+sgn*40} 150, ${bx+sgn*85} 120, ${bx+sgn*70} 60 C ${bx+sgn*62} 40, ${bx+sgn*40} 32, ${bx+sgn*22} 38"/>`;
+    for(let k=0;k<side-1;k++){const f=.25+k*(.6/(side-1||1));const x=bx+sgn*(40+45*f)+(r()-.5)*6,y=160-110*f;d+=`<path d="M${x.toFixed(0)} ${y.toFixed(0)} q ${(sgn*-8).toFixed(0)} -${(28+r()*14).toFixed(0)} ${(sgn*-4).toFixed(0)} -${(42+r()*16).toFixed(0)}"/>`}
+    d+=`<path d="M${bx+sgn*18} 160 q ${sgn*-14} -14 ${sgn*-10} -26"/>`}
+  let st='';for(let i=0;i<90;i++){st+=`<circle cx="${(r()*300).toFixed(0)}" cy="${(185+r()*15).toFixed(0)}" r="${(r()*1.1+.3).toFixed(1)}"/>`}
+  return `<svg viewBox="0 0 300 200" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="0.1 7">${d}</g><ellipse cx="150" cy="178" rx="30" ry="10" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="0.1 6"/><g fill="currentColor" opacity=".4">${st}</g></svg>`;
+}
+function wPoster(c,w,i){
+  const ss=wSightings(c,w);const last=ss[0];const harv=w.status==='Harvested';
+  return `<a class="poster ${harv?'harv':''} ${w.status==='Pass'?'pass':''}" href="#wanted-${esc(w.id)}" style="--rot:${[-1.6,1.2,-.6,1.8,-1.1][i%5]}deg;animation-delay:${i*90}ms">
+   <span class="pin" aria-hidden="true"></span><div class="ptop">${w.status==='Pass'?'Let him walk':harv?'Taken':'Wanted'}</div>
+   <div class="pph">${w.photos?.[0]?`<img data-photo="${esc(w.photos[0])}" alt="${esc(w.name)}">`:antlerArt(w.pts,hashStr(w.id))}</div>
+   <div class="pname">“${esc(w.name)}”</div><div class="pdesc">${w.pts?w.pts+' pt':''}${w.age?' · ~'+esc(w.age)+' yrs':''}</div>
+   <div class="pinfo">${harv?`Taken by ${esc(w.killedBy||'—')}${w.killedOn?' · '+esc(fDay(ymdDate(c,w.killedOn),c.tz)):''}`:last?`Last seen ${esc(fAgo(last.t))} · ${esc(standById(c,last.standId)?.name||'—')}`:'No sightings yet'}</div>
+   <div class="pfoot">${ss.length} sighting${ss.length===1?'':'s'} · ${esc(w.rule||'')}</div>
+   ${harv?'<span class="stamp">Harvested</span>':''}</a>`;
+}
+function vWanted(){
+  const c=camp();const ws=[...(c.wanted||[])].sort((a,b)=>({Wanted:0,Pass:1,Harvested:2}[a.status]-{Wanted:0,Pass:1,Harvested:2}[b.status]));
+  return shell('wanted',`${head('Wanted board','Name the deer you\'re after, post photos, and log every time someone sees him.')}
+   <button class="btn big cu" data-act="editWanted" data-id="">${I.plus}Post a deer</button>
+   <div class="board">${ws.map((w,i)=>wPoster(c,w,i)).join('')||'<div class="empty">Nothing posted yet.</div>'}</div>`);
+}
+function wMap(c,ss){
+  const cnt={};ss.forEach(x=>cnt[x.standId]=(cnt[x.standId]||0)+1);const mx=Math.max(1,...Object.values(cnt));
+  let creek='';for(let x=0;x<=1000;x+=25)creek+=(x?'L':'M')+x+' '+creekY(x).toFixed(0)+' ';
+  return `<svg viewBox="0 0 1000 640" role="img" aria-label="Where he has been seen (schematic)"><rect width="1000" height="640" fill="var(--surf)"/>
+   <path d="${creek}" fill="none" stroke="var(--water)" stroke-width="10" opacity=".35"/>
+   ${c.stands.map(s=>`<circle cx="${s.x}" cy="${s.y}" r="5" fill="var(--line2)"/>`).join('')}
+   ${Object.entries(cnt).map(([id,n],i)=>{const s=standById(c,id);if(!s)return '';const r=16+26*n/mx;return `<g><circle class="ping" cx="${s.x}" cy="${s.y}" r="${r}" style="animation-delay:${i*.4}s"/><circle cx="${s.x}" cy="${s.y}" r="${r}" fill="var(--cu)" opacity=".85"/><text x="${s.x}" y="${s.y+7}" text-anchor="middle" font-size="20" font-weight="800" fill="#fff">${n}</text><text x="${s.x}" y="${s.y+r+22}" text-anchor="middle" font-size="18" font-weight="700" fill="var(--ink)">${esc(s.name)}</text></g>`}).join('')}</svg>`;
+}
+function vWantedOne(id){
+  const c=camp();const w=(c.wanted||[]).find(x=>x.id===id);if(!w)return shell('wanted',head('Poster not found','','wanted','Wanted board'));
+  const ss=wSightings(c,w);const hrs=Array(24).fill(0);ss.forEach(x=>hrs[localHour(x.t,c.tz)]++);const hm=Math.max(1,...hrs);
+  const wd=Array(7).fill(0);ss.forEach(x=>wd[weekdayOf(x.t,c.tz)]++);
+  const pat=c.wanted&&w.buckId?buckPatterns(c).find(p=>p.id===w.buckId):null;
+  return shell('wanted',`${head(`“${w.name}”`,`${w.pts?w.pts+' pt':''}${w.age?' · about '+esc(w.age)+' years old':''} · posted by ${esc(w.postedBy)} ${esc(fAgo(w.created))}`,'wanted','Wanted board')}
+   <div class="row">${w.status==='Harvested'?stat('ok',`Taken by ${w.killedBy||'—'}`):w.status==='Pass'?stat('warn','Let him walk'):stat('bad','Wanted')}<span class="sm mut">${esc(w.rule||'')}</span></div>
+   <div class="grid2" style="margin-top:14px"><div>
+     <div class="photos wph">${(w.photos||[]).map(pid=>`<div class="ph"><img data-photo="${esc(pid)}" alt="${esc(w.name)}"></div>`).join('')||`<div class="ph pposter">${antlerArt(w.pts,hashStr(w.id))}</div>`}</div>
+     <label for="wp" class="btn" style="margin-top:10px;width:100%">${I.photo} Add photos</label><input id="wp" type="file" accept="image/*" multiple class="sr" data-act="wantedPhotos" data-id="${esc(w.id)}">
+     <p style="margin-top:12px">${esc(w.desc||'')}</p></div>
+    <div class="card"><div class="row sp"><h3>Where he's been</h3><span class="sm mut">schematic</span></div><div class="wmap">${wMap(c,ss)}</div></div></div>
+   <div class="row" style="margin-top:14px"><button class="btn big cu" data-act="addSighting" data-id="${esc(w.id)}" style="flex:1 1 220px">${I.eye}I saw him</button>
+    ${w.status!=='Harvested'?`<button class="btn big" data-act="wantedKill" data-id="${esc(w.id)}" style="flex:1 1 220px">${I.target}He's down</button>`:''}<button class="btn" data-act="editWanted" data-id="${esc(w.id)}">${I.edit}Edit poster</button></div>
+   <section class="sec"><div class="sech"><h2>When he moves</h2><span class="sm mut">${ss.length} sightings</span></div>
+    <div class="hours" style="height:90px">${hrs.map((v,h)=>`<i style="height:${100*v/hm}%;${v?'background:var(--cu)':''}" title="${h}:00 — ${v}"></i>`).join('')}</div>
+    <div class="hlab">${hrs.map((_,h)=>`<span>${h%6===0?(h===0?'12a':h===12?'12p':h>12?h-12+'p':h+'a'):''}</span>`).join('')}</div>
+    <div class="row" style="margin-top:10px">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=>`<span class="wdc ${wd[i]?'on':''}">${d}${wd[i]?` <b>${wd[i]}</b>`:''}</span>`).join('')}</div>
+    ${pat&&pat.rep?`<p style="margin-top:10px">${stat(pat.level==='established'?'ok':'warn',pat.level==='established'?'Pattern':'Possible pattern')} ${pat.rep.length} camera photos on ${esc(fDay(pat.rep[0].t,c.tz).split(',')[0])}s around ${esc(fTime(pat.rep[0].t,c.tz))}.</p>`:''}
+    <p class="sm mut" style="margin-top:6px">${w.buckId?'Camera photos tagged with this buck are added automatically. ':''}Sightings are members' calls — the same deer can't be confirmed from every photo.</p></section>
+   <section class="sec"><div class="sech"><h2>Sightings</h2></div><ol class="tl">${ss.map(x=>`<li class="${x.cam?'join':'rk'}"><span class="tld">${esc(fDay(x.t,c.tz).replace(/^\w+, /,''))}</span><div><b>${esc(standById(c,x.standId)?.name||'Unknown')}</b> <span class="sm mut">${esc(fTime(x.t,c.tz))}</span><div class="sm">${x.cam?'':esc(x.by)+(x.note?' — ':'')}${esc(x.note||'')}</div></div></li>`).join('')||'<p class="mut">No sightings yet.</p>'}</ol></section>`);
+}
+function wantedDialog(c,w){
+  const isNew=!w;w=w||{name:'',desc:'',pts:'',age:'',rule:'Shooter — any adult member',status:'Wanted',photos:[],sightings:[]};
+  openDialog(isNew?'Post a deer':'Edit poster',`${fld('name','Give him a name',w.name,'text','required maxlength="40" placeholder="e.g. Split Brow"')}
+   ${fld('desc','What does he look like?',w.desc,'text','placeholder="Rack, body, anything that sets him apart"')}
+   <div class="f2"><div>${fld('pts','Points (best guess)',w.pts??'','number','min="0" max="30" inputmode="numeric"')}</div><div>${fld('age','Age (best guess)',w.age,'text','placeholder="4½"')}</div></div>
+   ${sel('rule','Camp rule for him',['Shooter — any adult member','Kids only','Let him walk — next season','Trophy — first come','Cull buck'],w.rule)}
+   ${sel('status','Status',[['Wanted','Wanted'],['Pass','Let him walk'],['Harvested','Harvested']],w.status)}
+   <label for="i_photos">${I.photo} Photos</label><input id="i_photos" type="file" accept="image/*" multiple>
+   ${isNew?`<h3 style="margin-top:16px">First sighting (optional)</h3>${sel('st','Where',[['','—'],...c.stands.map(s=>[s.id,s.name])],'')}${fld('when','When','','datetime-local')}`:''}`,
+   {submit:isNew?'Post it':'Save',extra:!isNew?`<button type="button" class="btn danger" data-act="delWanted" data-id="${esc(w.id)}" style="margin-top:18px;width:100%">Take poster down</button>`:'',onSubmit:v=>{
+     if(!v.name.trim())throw Error('Give him a name.');
+     const files=[...($('#i_photos').files||[])];const ids=files.map(()=>newId('ph'));
+     const o={name:v.name.trim(),desc:v.desc,pts:v.pts?+v.pts:null,age:v.age,rule:v.rule,status:v.status};
+     if(isNew){w={...o,id:newId('w'),photos:ids,sightings:[],postedBy:c.me,created:now(),src:'user'};
+       if(v.st&&v.when){const[d,tm]=v.when.split('T');w.sightings.push({id:newId('ws'),t:atLocal(d,tm,c.tz),standId:v.st,by:c.me,note:'',src:'user'})}
+       c.wanted.unshift(w);location.hash='wanted-'+w.id;setTimeout(()=>burst(),200)}
+     else{Object.assign(w,o,{photos:[...(w.photos||[]),...ids],edited:true})}
+     storePhotos(files,ids);toast(isNew?'Posted to the board':'Saved');
+   }});
+}
+function sightingDialog(c,w){
+  const t=fmtr(c.tz,{year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()).replace(/(\d+)\/(\d+)\/(\d+)/,'$3-$1-$2')+'T'+fmtr(c.tz,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
+  openDialog(`Saw “${w.name}”`,`${sel('st','Where',c.stands.map(s=>[s.id,s.name]).sort((a,b)=>a[1].localeCompare(b[1])),(wSightings(c,w)[0]||{}).standId||c.stands[0]?.id)}
+   ${fld('when','When',t,'datetime-local','required')}${sel('by','Who saw him',c.members.map(m=>[m.name,m.name]),c.me)}
+   ${fld('note','What was he doing?','','text','placeholder="Chasing does, 80 yd, headed north"')}
+   <label for="i_photos">${I.photo} Photo (optional)</label><input id="i_photos" type="file" accept="image/*" multiple>`,
+   {submit:'Add sighting',onSubmit:v=>{const[d,tm]=v.when.split('T');const ts=atLocal(d,tm,c.tz);if(ts>now()+HOUR)throw Error('That time is in the future.');
+     const files=[...($('#i_photos').files||[])];const ids=files.map(()=>newId('ph'));
+     w.sightings=w.sightings||[];w.sightings.push({id:newId('ws'),t:ts,standId:v.st,by:v.by,note:v.note,photos:ids,src:'user'});w.photos=[...(w.photos||[]),...ids];w.edited=true;
+     storePhotos(files,ids);toast('Sighting added');}});
+}
+
+/* ================= v0.9: Google Maps import, real property map, Tactacam ================= */
+const hasGeo=c=>!!(c.geo&&((c.geo.polys||[]).length||(c.geo.points||[]).length||c.stands.some(s=>s.lat!=null)));
+const campPt=c=>(c.geo&&(c.geo.points||[]).find(p=>p.kind==='camp'))||null;
+function standLL(s){if(s.lat!=null)return {lat:s.lat,lng:s.lng};const ll=s.coords&&coordsOf(s.coords);return ll}
+function syncStandXY(c){
+  if(!hasGeo(c))return;const pr=projector(c.geo,c.stands,1000,640);if(!pr)return;
+  c.stands.forEach(s=>{if(s.lat!=null){const[x,y]=pr.P(s.lng,s.lat);s.x=Math.round(x);s.y=Math.round(y)}});
+}
+let IMP=null; // import session
+
+function importDialog(c){
+  openDialog('Bring in your Google Earth map',`
+   <ol class="steps">
+    <li><b>Google Earth (earth.google.com) on a computer:</b> on the home screen, find your project → the ⋮ menu on the right → <b>Export as KML file</b>. Inside an open project it's <b>File → Export as KML file</b>.</li>
+    <li><b>Google Earth Pro (desktop):</b> right-click the folder with your stands under My Places → <b>Save Place As…</b> → KMZ.</li>
+    <li><b>Google My Maps:</b> ⋮ menu next to the map name → <b>Export to KML/KMZ</b>.</li>
+    <li>Pick that file below (KML, KMZ, GPX, GeoJSON and CSV all work) — or paste pins with their coordinates.</li></ol>
+   <label for="gf">Map file</label><input id="gf" type="file" accept=".kmz,.kml,.gpx,.geojson,.json,.csv">
+   <label for="gp">Or paste pins, one per line</label><textarea id="gp" rows="5" placeholder="Big Oak, 30.78123, -91.37654&#10;Pipeline, https://www.google.com/maps/place/…@30.7801,-91.3712,17z"></textarea>
+   <p class="hint">Short links (maps.app.goo.gl) can't be read here — open the pin in Google Maps, tap the coordinates to copy them, and paste those.</p>
+   <p class="hint">Everything stays on this device. Nothing is sent to Google or anyone else.</p>`,
+   {submit:'Read it',onSubmit:()=>{
+     const f=$('#gf').files[0],paste=$('#gp').value.trim();if(!f&&!paste)throw Error('Choose a file or paste some pins.');
+     (async()=>{try{let g=emptyGeo();if(f)g=await parseGeoFile(f);const bad=[];
+       if(paste)paste.split(/\n+/).forEach((line,i)=>{const ll=parseLatLng(line)||coordsOf(line);if(!ll){bad.push(i+1);return}
+         const name=line.replace(/https?:\/\/\S+/g,'').replace(/\(?-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+\)?/,'').replace(/[,:;–\-\s]+$/,'').replace(/^[,:;\s]+/,'').trim()||`Pin ${i+1}`;g.points.push({name,desc:'',folder:'',...ll})});
+       if(!g.points.length&&!g.polys.length&&!g.lines.length)throw Error('Nothing with a location was found.'+(bad.length?` Lines ${bad.join(', ')} had no coordinates.`:''));
+       IMP={g,bad};dlg.close();importPreview(c)}catch(err){openDialog('Couldn\'t read that',`<p style="margin-top:12px">${esc(err.message)}</p>`)}})();
+     return false;}});
+}
+function matchStand(c,name){const n=name.toLowerCase().replace(/\b(stand|blind|box|ladder)\b/g,'').replace(/[^a-z0-9]/g,'');return c.stands.find(s=>s.name.toLowerCase().replace(/\b(stand|blind|box|ladder)\b/g,'').replace(/[^a-z0-9]/g,'')===n)}
+function importPreview(c){
+  const g=IMP.g;g.points.forEach(p=>{p.kind=p.kind||guessKind(p);p.match=p.match??(p.kind==='stand'?(matchStand(c,p.name)?.id||'new'):'')});g.lines.forEach(l=>l.kind=l.kind||guessLine(l));
+  const K=[['stand','Stand'],['camera','Camera'],['feeder','Feeder'],['camp','Camp / cabin'],['gate','Gate'],['parking','Parking'],['crossing','Creek crossing'],['plot','Food plot'],['other','Other'],['skip','Skip']];
+  const nS=g.points.filter(p=>p.kind==='stand').length;
+  openDialog('Check what we found',`
+   <div class="stats" style="margin-top:12px"><div class="card"><div class="num n2">${g.points.length}</div><div class="sm mut">pins</div></div><div class="card"><div class="num n2">${g.polys.length}</div><div class="sm mut">boundaries</div></div><div class="card"><div class="num n2">${g.lines.length}</div><div class="sm mut">lines</div></div></div>
+   ${IMP.bad&&IMP.bad.length?`<p class="hint" style="color:var(--warn)">Skipped pasted lines ${IMP.bad.join(', ')} — no coordinates.</p>`:''}
+   <div class="mapbox" style="margin-top:12px">${geoMapSvg({...c,geo:{polys:g.polys,lines:g.lines,points:g.points.filter(p=>p.kind!=='stand')},stands:g.points.filter(p=>p.kind==='stand').map((p,i)=>({id:'i'+i,name:p.name,tier:'B',lat:p.lat,lng:p.lng}))},{labels:true,W:Math.min(560,innerWidth-60)})}</div>
+   ${g.lines.length?`<h3 style="margin-top:16px">Lines</h3>${g.lines.map((l,i)=>`<div class="improw"><span class="grow"><b>${esc(l.name)}</b><span class="sm mut">${esc(l.folder)}</span></span><select data-imp-line="${i}" aria-label="What is ${esc(l.name)}">${[['creek','Creek / water'],['road','Road'],['trail','Trail / walk-in'],['skip','Skip']].map(([k,t])=>`<option value="${k}" ${l.kind===k?'selected':''}>${t}</option>`).join('')}</select></div>`).join('')}`:''}
+   <h3 style="margin-top:16px">Pins</h3><p class="hint" style="margin-top:0">Stands are matched to ones you already have by name. Fix anything that's wrong.</p>
+   ${g.points.map((p,i)=>`<div class="improw"><span class="grow"><b>${esc(p.name)}</b><span class="sm mut">${esc(p.folder)} ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}</span></span>
+     <select data-imp-kind="${i}" aria-label="What is ${esc(p.name)}">${K.map(([k,t])=>`<option value="${k}" ${p.kind===k?'selected':''}>${t}</option>`).join('')}</select>
+     ${p.kind==='stand'?`<select data-imp-match="${i}" aria-label="Match ${esc(p.name)}"><option value="new" ${p.match==='new'?'selected':''}>New stand</option>${c.stands.map(s=>`<option value="${esc(s.id)}" ${p.match===s.id?'selected':''}>Update: ${esc(s.name)}</option>`).join('')}</select>`:''}</div>`).join('')}
+   <h3 style="margin-top:16px">Options</h3>
+   ${c.demo?`<label class="check"><input type="checkbox" id="impRm" ${nS>=5?'checked':''}>Remove sample stands that aren't in this file</label>`:''}
+   <label class="check"><input type="checkbox" id="impSun" checked>Use the property's location for sunrise, sunset and legal light</label>
+   <label class="check"><input type="checkbox" id="impX" checked>Mark stands as "needs the creek crossing" when the creek line sits between camp and the stand (you can change any stand later)</label>`,
+   {submit:`Import ${nS} stand${nS===1?'':'s'}`,onSubmit:()=>{applyImport(c,{rm:$('#impRm')?.checked,sun:$('#impSun').checked,x:$('#impX').checked});return false}});
+}
+function applyImport(c,o){
+  const g=IMP.g;
+  const typeGuess=n=>/box/i.test(n)?'Box blind':/ladder/i.test(n)?'Ladder':/lock|hang/i.test(n)?'Lock-on':/ground|pop/i.test(n)?'Ground blind':/tripod|tower/i.test(n)?'Tripod':'Box blind';
+  const keep=new Set();let added=0,updated=0;
+  for(const p of g.points.filter(p=>p.kind==='stand')){
+    const coords=`${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`;
+    if(p.match&&p.match!=='new'){const s=standById(c,p.match);if(s){Object.assign(s,{lat:p.lat,lng:p.lng,coords,edited:true});keep.add(s.id);updated++;continue}}
+    const s={id:newId('s'),name:p.name,tier:'Unrated',type:typeGuess(p.name),wind:Object.fromEntries(DIRS.map(d=>[d,0])),travel:0,lat:p.lat,lng:p.lng,coords,crossing:false,route:'',link:'',feederId:null,cameraId:null,plotId:null,notes:p.desc||'',condition:'Good',x:500,y:320,src:'user',needsWind:true};
+    c.stands.push(s);keep.add(s.id);added++;
+  }
+  if(o.rm){const gone=c.stands.filter(s=>!keep.has(s.id)&&s.src==='demo').map(s=>s.id);c.stands=c.stands.filter(s=>!gone.includes(s.id));
+    [c.feeders,c.cameras,c.plots].forEach(a=>a.forEach(x=>{if(gone.includes(x.standId))x.standId=null}));c.shortlist=c.shortlist.filter(id=>!gone.includes(id))}
+  const old=c.geo||{polys:[],lines:[],points:[]};
+  const nl=g.lines.filter(l=>l.kind!=='skip').map(l=>({name:l.name,kind:l.kind,pts:l.pts,src:l.water&&!l.color?'usgs':'file'}));
+  const np=g.points.filter(p=>!['stand','skip'].includes(p.kind)).map(p=>({name:p.name,kind:p.kind,lat:p.lat,lng:p.lng}));
+  c.geo={polys:g.polys.length?g.polys:(old.polys||[]),
+    lines:[...(old.lines||[]).filter(l=>!nl.some(x=>x.name===l.name&&x.src===l.src)),...nl],
+    points:[...(old.points||[]).filter(p=>!np.some(x=>x.name===p.name)),...np],at:now()};
+  // cameras from pins → nearest stand within ~200 m
+  const near=p=>{let b=null,bd=1e9;c.stands.filter(s=>s.lat!=null).forEach(s=>{const d=distMi(p,s);if(d<bd){bd=d;b=s}});return bd<.125?b:null};
+  for(const p of g.points.filter(p=>p.kind==='camera')){let k=c.cameras.find(x=>x.name.toLowerCase()===p.name.toLowerCase());const st=near(p);
+    if(!k){k={id:newId('c'),name:p.name,model:'Tactacam Reveal',standId:st?.id||null,battery:null,signal:null,lastSync:null,uptimeDays14:null,status:'Not connected',src:'user'};c.cameras.push(k)}
+    Object.assign(k,{lat:p.lat,lng:p.lng});if(st&&!k.standId){k.standId=st.id;st.cameraId=st.cameraId||k.id}}
+  const cp=campPt(c);
+  if(o.x&&cp)c.stands.filter(s=>s.lat!=null).forEach(s=>{s.crossing=crossesCreek(c.geo,cp,s)});
+  if(cp)c.stands.filter(s=>s.lat!=null&&(!s.travel||s.src==='user')).forEach(s=>{s.distMi=+distMi(cp,s).toFixed(2)});
+  if(o.sun){const ctr=geoCenter({polys:g.polys,points:g.points});if(ctr){c.lat=+ctr.lat.toFixed(4);c.lon=+ctr.lng.toFixed(4)}}
+  syncStandXY(c);IMP=null;save();dlg.close();location.hash='map';render();setTimeout(()=>burst(),200);
+  toast(`${added} stand${added===1?'':'s'} added, ${updated} updated${added?' — rate their winds next':''}`);
+}
+
+/* ---------- Tactacam photo import ---------- */
+let TAC=null;
+function tacDialog(c){
+  openDialog('Import Tactacam photos',`
+   <ol class="steps"><li>In the <b>Tactacam REVEAL</b> app, open the photos you want and save them to your phone (or select several and share → Save).</li><li>Pick the camera they came from, then choose the photos here.</li><li>Tag each one — buck, doe, hog… — and save.</li></ol>
+   ${sel('cam','Camera',c.cameras.map(k=>[k.id,k.name]),c.cameras[0]?.id)}
+   <label for="tf">Photos</label><input id="tf" type="file" accept="image/*" multiple>
+   <p class="hint">BuckBase reads the time a photo was taken when the file still has it. If the time can't be read, you'll be asked to type it from the stamp on the photo.</p>`,
+   {submit:'Next',onSubmit:v=>{const files=[...$('#tf').files];if(!v.cam)throw Error('Add a camera first.');if(!files.length)throw Error('Choose some photos.');
+     (async()=>{const items=[];for(const f of files.slice(0,60)){const ex=await readExif(f);items.push({f,ex,url:URL.createObjectURL(f),local:ex.local||'',species:'',sex:'',count:1,wanted:''})}
+       TAC={cam:v.cam,items,more:files.length>60};dlg.close();tacTag(c)})();return false}});
+}
+function tacTag(c){
+  const cam=c.cameras.find(k=>k.id===TAC.cam);const sp=[...new Set([...(c.species||[]).filter(x=>x!=='Buck'&&x!=='Doe'),'Other'])];
+  openDialog(`Tag ${TAC.items.length} photo${TAC.items.length>1?'s':''} · ${cam.name}`,`
+   ${TAC.more?`<p class="hint" style="color:var(--warn)">Only the first 60 photos were loaded — import the rest in another batch.</p>`:''}
+   <div class="tagall row" style="margin:12px 0"><span class="sm mut">Tag all as:</span>${['Buck','Doe','Nothing'].map(t=>`<button type="button" class="btn" data-act="tacAll" data-t="${t}">${t}</button>`).join('')}</div>
+   ${TAC.items.map((it,i)=>`<div class="tacrow" id="tac${i}"><img src="${it.url}" alt="Trail camera photo ${i+1}">
+     <div><label for="tt${i}" style="margin-top:0">Taken ${it.ex.local?'<span class="chip s-ok">from photo</span>':'<span class="chip s-warn">type it from the stamp</span>'}</label><input id="tt${i}" type="datetime-local" value="${esc(it.local)}" data-tac="${i}" data-k="local">
+      <div class="chips tacsp" style="margin-top:8px">${['Buck','Doe',...sp,'Nothing'].map(k=>`<label><input type="radio" name="sp${i}" value="${esc(k)}" data-tac="${i}" data-k="species" ${it.species===k?'checked':''}>${esc(k)}</label>`).join('')}</div>
+      <div class="row" style="margin-top:8px"><label for="tc${i}" style="margin:0">How many</label><input id="tc${i}" type="number" min="1" max="30" value="${it.count}" data-tac="${i}" data-k="count" style="width:80px">
+      ${(c.wanted||[]).some(w=>w.status==='Wanted')?`<select data-tac="${i}" data-k="wanted" aria-label="Wanted deer" style="flex:1 1 160px"><option value="">Not a Wanted deer</option>${c.wanted.filter(w=>w.status!=='Harvested').map(w=>`<option value="${esc(w.id)}" ${it.wanted===w.id?'selected':''}>It's “${esc(w.name)}”</option>`).join('')}</select>`:''}</div>
+      ${it.ex.gps?`<p class="hint">Photo has GPS: ${it.ex.gps.lat.toFixed(5)}, ${it.ex.gps.lng.toFixed(5)}</p>`:''}</div></div>`).join('')}`,
+   {submit:'Save tagged photos',onSubmit:()=>{
+     const ready=TAC.items.filter(it=>it.species&&it.species!=='Nothing');
+     if(!TAC.items.some(it=>it.species))throw Error('Tag at least one photo.');
+     const noTime=ready.find(it=>!it.local);if(noTime)throw Error('Some tagged photos need the time from their stamp.');
+     const files=[],ids=[];
+     for(const it of ready){const[d,tm]=it.local.split('T');const pid=newId('ph');files.push(it.f);ids.push(pid);
+       const w=c.wanted.find(x=>x.id===it.wanted);if(w&&!w.buckId){w.buckId='W-'+w.id;w.edited=true}
+       const deer=it.species==='Buck'||it.species==='Doe';
+       c.records.push({id:newId('r'),kind:'camera',cameraId:cam.id,standId:cam.standId,t:atLocal(d,tm,c.tz),species:deer?'Deer':it.species,sex:deer?it.species:null,count:+it.count||1,photoId:pid,buckId:w?w.buckId:undefined,buckName:w?w.name:undefined,src:'user'})}
+     const gps=TAC.items.find(it=>it.ex.gps);if(gps&&cam.lat==null){cam.lat=gps.ex.gps.lat;cam.lng=gps.ex.gps.lng}
+     cam.lastPhoto=Math.max(cam.lastPhoto||0,...c.records.filter(r=>r.cameraId===cam.id&&r.src==='user').map(r=>r.t));
+     c.records.sort((a,b)=>b.t-a.t);TAC.items.forEach(it=>URL.revokeObjectURL(it.url));TAC=null;storePhotos(files,ids);
+     toast(`Saved ${ready.length} detection${ready.length===1?'':'s'}`);
+   }});
+}
+function cameraDialog(c,k){
+  const isNew=!k;k=k||{name:'',model:'Tactacam Reveal',standId:'',coords:''};
+  openDialog(isNew?'Add a camera':'Edit camera',`${fld('name','Camera name',k.name,'text','required placeholder="e.g. Creek Bottom cam"')}
+   ${sel('model','Model',['Tactacam Reveal','Tactacam Reveal X','Tactacam Reveal X-Pro','Tactacam Reveal Ultra','Tactacam Reveal SK','Other'],k.model||'Tactacam Reveal')}
+   ${sel('standId','Watching which stand',[['','None'],...c.stands.map(s=>[s.id,s.name])],k.standId||'')}
+   ${fld('ll','Location (paste coordinates or a Google Maps link)',k.lat!=null?`${k.lat}, ${k.lng}`:'')}`,
+   {submit:'Save camera',extra:!isNew?`<button type="button" class="btn danger" data-act="delCam" data-id="${esc(k.id)}" style="margin-top:18px;width:100%">Remove camera</button>`:'',onSubmit:v=>{
+     if(!v.name.trim())throw Error('Name the camera.');let ll=null;if(v.ll.trim()){ll=parseLatLng(v.ll)||coordsOf(v.ll);if(!ll)throw Error('Couldn\'t find coordinates in that.')}
+     const o={name:v.name.trim(),model:v.model,standId:v.standId||null,...(ll||{})};
+     if(isNew){k={...o,id:newId('c'),battery:null,signal:null,lastSync:null,uptimeDays14:null,status:'Not connected',src:'user'};c.cameras.push(k)}else Object.assign(k,o);
+     c.stands.forEach(s=>{if(s.cameraId===k.id&&s.id!==k.standId)s.cameraId=null});const st=standById(c,k.standId);if(st)st.cameraId=k.id;if(k.revealId)applyTacSync();toast('Camera saved')}});
+}
+
+/* ================= v0.10: Tactacam auto-sync (reads data/tactacam/sync.json written by the GitHub Action) ================= */
+let TACSYNC=null;
+function tagToSpecies(tags){
+  const t=(tags||[]).map(x=>String(x).toLowerCase());const has=re=>t.some(x=>re.test(x));
+  if(has(/buck/))return {species:'Deer',sex:'Buck'};if(has(/\bdoe/))return {species:'Deer',sex:'Doe'};if(has(/deer|fawn/))return {species:'Deer',sex:null};
+  if(has(/hog|pig|boar|swine/))return {species:'Hog'};if(has(/turkey/))return {species:'Turkey'};if(has(/coyote/))return {species:'Coyote'};
+  if(has(/raccoon|coon/))return {species:'Raccoon'};if(has(/bear/))return {species:'Bear'};if(has(/bobcat|cat/))return {species:'Bobcat'};
+  if(has(/human|person|people|vehicle|truck/))return {species:'People'};return {species:'Untagged'};
+}
+const tacCamp=()=>STORE.camps.find(c=>c.id===STORE.tacCamp)||null;
+function applyTacSync(){
+  const c=tacCamp();if(!c||!TACSYNC)return;const loc=STORE.tacTags||{};
+  for(const sc of TACSYNC.cameras||[]){
+    let k=c.cameras.find(x=>x.revealId===sc.id)||c.cameras.find(x=>!x.revealId&&x.name.toLowerCase()===String(sc.name).toLowerCase());
+    if(!k){k={id:'c-'+sc.id,name:sc.name,model:'Tactacam Reveal',standId:null,src:'tactacam'};c.cameras.push(k)}
+    const stale=sc.hoursSince==null||sc.hoursSince>26;
+    Object.assign(k,{revealId:sc.id,battery:sc.battery,signal:sc.signal,signalLabel:sc.signalLabel,sdUsed:sc.sdUsed,lastSync:sc.lastCheckin?Date.parse(sc.lastCheckin):null,
+      warnings:sc.warnings||[],status:stale?'Offline':(sc.warnings||[]).length?'Needs attention':'Reporting',uptimeDays14:stale?Math.max(0,14-Math.round((sc.hoursSince||336)/24)):14,synced:true});
+  }
+  c.records=c.records.filter(r=>r.src!=='tactacam');
+  for(const p of TACSYNC.photos||[]){const k=c.cameras.find(x=>x.revealId===p.camId);const t=Date.parse(p.taken);if(!k||isNaN(t))continue;
+    const tg=loc[p.id]||tagToSpecies(p.tags);
+    c.records.push({id:'tac-'+p.id,kind:'camera',cameraId:k.id,standId:k.standId||null,t,species:tg.species,sex:tg.sex||null,count:1,
+      thumb:p.thumb?'data/tactacam/'+p.thumb:null,tags:p.tags||[],wx:p.wx||{},buckId:tg.buckId,buckName:tg.buckName,src:'tactacam',revealPhoto:p.id,local:!!loc[p.id]})}
+  c.records.sort((a,b)=>b.t-a.t);
+}
+async function loadTacSync(){
+  try{const r=await fetch('data/tactacam/sync.json',{cache:'no-cache'});if(!r.ok)return;const j=await r.json();if(!j||!Array.isArray(j.photos))return;
+    TACSYNC=j;if(!STORE.tacCamp){const own=STORE.camps.find(c=>!c.demo);if(own)STORE.tacCamp=own.id}applyTacSync();render()}catch(e){}
+}
+function tacPhotoDialog(c,r){
+  const ws=(c.wanted||[]).filter(w=>w.status!=='Harvested');const cam=c.cameras.find(k=>k.id===r.cameraId);
+  openDialog(`${cam?cam.name:'Camera'} · ${fDT(r.t,c.tz)}`,`
+   ${r.thumb?`<img class="tacbig" src="${esc(r.thumb)}" alt="Trail camera photo">`:'<div class="empty">Photo is older than the kept window — details only.</div>'}
+   <p class="sm mut" style="margin-top:8px">Tactacam tags: ${r.tags.length?esc(r.tags.join(', ')):'none'}${r.wx&&r.wx.windDir?` · wind ${esc(r.wx.windDir)} ${esc(r.wx.wind||'')} · ${esc(r.wx.temp||'')}°`:''}${r.wx&&r.wx.moon?' · '+esc(r.wx.moon):''}</p>
+   <label>What is it?</label><div class="chips">${['Buck','Doe','Deer','Hog','Turkey','Coyote','People','Nothing'].map(k=>`<button type="button" class="btn ${((r.sex||r.species)===k)?'on':''}" data-act="tacTagOne" data-id="${esc(r.revealPhoto)}" data-t="${k}" style="border-radius:99px">${k}</button>`).join('')}</div>
+   ${ws.length?`<label for="tw">Is it a Wanted deer?</label><select id="tw" data-act="tacWanted" data-id="${esc(r.revealPhoto)}"><option value="">No</option>${ws.map(w=>`<option value="${esc(w.id)}" ${r.buckName===w.name?'selected':''}>“${esc(w.name)}”</option>`).join('')}</select>`:''}
+   <p class="hint">Your tag is kept in BuckBase on this device. It doesn't change the photo in the Tactacam app.</p>`);
+}
+function tacSetTag(id,t,wantedId){
+  const c=tacCamp();STORE.tacTags=STORE.tacTags||{};const cur=STORE.tacTags[id]||{};
+  const map={Buck:{species:'Deer',sex:'Buck'},Doe:{species:'Deer',sex:'Doe'},Deer:{species:'Deer',sex:null},Nothing:{species:'Nothing'}};
+  const next=t?{...(map[t]||{species:t}),buckId:cur.buckId,buckName:cur.buckName}:{...cur};
+  if(wantedId!==undefined){const w=(c.wanted||[]).find(x=>x.id===wantedId);if(w){if(!w.buckId){w.buckId='W-'+w.id;w.edited=true}next.buckId=w.buckId;next.buckName=w.name;next.species='Deer';next.sex=next.sex||'Buck'}else{delete next.buckId;delete next.buckName}}
+  STORE.tacTags[id]=next;applyTacSync();save();
+}
+function tacSyncCard(c){
+  if(!TACSYNC)return `<div class="card import"><div class="row sp nw"><h2>Automatic Tactacam sync</h2>${stat('unk','Not set up')}</div>
+    <p class="mut" style="margin-top:6px">Once BuckBase is on GitHub + Cloudflare, a scheduled job can pull every new REVEAL photo, its tags, the weather Tactacam recorded and each camera's battery and signal — no saving photos by hand. Setup steps are in README.md under “Tactacam sync”.</p></div>`;
+  const n=TACSYNC.photos.length,un=c&&c.id===STORE.tacCamp?c.records.filter(r=>r.src==='tactacam'&&r.species==='Untagged'&&r.thumb).length:0;
+  return `<div class="card import"><div class="row sp nw"><h2>Synced from Tactacam</h2>${stat('ok','Updated '+fAgo(Date.parse(TACSYNC.updated)))}</div>
+   <p class="mut" style="margin-top:6px">${n.toLocaleString()} photos from ${TACSYNC.cameras.length} cameras. New photos arrive every few hours.</p>
+   ${STORE.tacCamp===c.id?(un?`<p style="margin-top:8px"><b>${un} photo${un>1?'s':''} without a tag</b> — tap them below to say what they are.</p>`:'')
+     :`<button class="btn cu" data-act="tacUseCamp" style="margin-top:10px">Show Tactacam photos in ${esc(c.name)}</button>${tacCamp()?`<p class="hint">Currently showing in ${esc(tacCamp().name)}.</p>`:''}`}</div>`;
+}
+
+/* ================= v0.11: live property map (MapLibre), USGS creek finder, line fixing, tracing ================= */
+let LM=null,_mlP=null;
+function loadMapLibre(){
+  if(window.maplibregl)return Promise.resolve();if(_mlP)return _mlP;
+  _mlP=new Promise((res,rej)=>{if(!document.querySelector('link[data-ml]')){const l=document.createElement('link');l.rel='stylesheet';l.href='css/maplibre-gl.css';l.dataset.ml='1';document.head.appendChild(l)}
+    const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min.js';s.onload=()=>res();s.onerror=()=>{_mlP=null;rej(Error('map'))};document.head.appendChild(s)});
+  return _mlP;
+}
+const LM_STYLES=[['plain','Plain'],['topo','Map'],['sat','Satellite']];
+function lmAllPts(c){return [...(c.geo.polys||[]).flatMap(p=>p.pts),...(c.geo.points||[]).map(p=>[p.lng,p.lat]),...c.stands.filter(s=>s.lat!=null).map(s=>[s.lng,s.lat]),...(c.geo.lines||[]).filter(l=>l.src!=='usgs').flatMap(l=>l.pts)]}
+function lmBounds(c,pad=0){const P=lmAllPts(c);if(!P.length)return null;let w=Math.min(...P.map(p=>p[0])),e=Math.max(...P.map(p=>p[0])),s=Math.min(...P.map(p=>p[1])),n=Math.max(...P.map(p=>p[1]));
+  const dx=Math.max(e-w,.002)*pad,dy=Math.max(n-s,.002)*pad;return [[w-dx,s-dy],[e+dx,n+dy]]}
+function lmData(c){
+  const fc=f=>({type:'FeatureCollection',features:f});const T=UI.trace;
+  return {polys:fc((c.geo.polys||[]).map((p,i)=>({type:'Feature',properties:{i},geometry:{type:'Polygon',coordinates:[p.pts]}}))),
+    lines:fc((c.geo.lines||[]).map((l,i)=>({type:'Feature',properties:{i,kind:l.kind,name:l.name,inter:l.inter?1:0},geometry:{type:'LineString',coordinates:l.pts}}))),
+    draft:fc(T&&T.pts.length?[...(T.pts.length>1?[{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:T.pts}}]:[]),...T.pts.map(p=>({type:'Feature',properties:{},geometry:{type:'Point',coordinates:p}}))]:[])};
+}
+function lmRefresh(c){if(!LM)return;const D=lmData(c);['polys','lines','draft'].forEach(k=>{const s=LM.map.getSource(k);s&&s.setData(D[k])})}
+function recomputeCrossings(c){const cp=campPt(c);if(!cp)return false;c.stands.filter(s=>s.lat!=null).forEach(s=>{s.crossing=crossesCreek(c.geo,cp,s)});return true}
+function lmRebuild(){if(LM){UI.mapView={center:LM.map.getCenter().toArray(),zoom:LM.map.getZoom(),bearing:LM.map.getBearing()};try{LM.map.remove()}catch(e){}LM=null}initLiveMap(camp())}
+async function initLiveMap(c){
+  const el=$('#livemap');if(!el||(LM&&LM.el===el))return;if(LM){try{LM.map.remove()}catch(e){}LM=null}
+  try{await loadMapLibre()}catch(e){el.innerHTML='<div class="lmload">The map couldn\'t load. Check your connection and reopen this page.</div>';return}
+  if(!el.isConnected)return;
+  const cs=getComputedStyle(document.documentElement),cv=k=>cs.getPropertyValue(k).trim();
+  const st=UI.mapStyle||'plain',sat=st==='sat',dark=document.documentElement.dataset.theme==='dark'||(!document.documentElement.dataset.theme&&matchMedia('(prefers-color-scheme: dark)').matches);
+  const D=lmData(c),b=lmBounds(c,.08);
+  const lineCap={'line-cap':'round','line-join':'round'};
+  const map=new maplibregl.Map({container:el,attributionControl:false,maxZoom:19.5,dragRotate:false,pitchWithRotate:false,
+    ...(UI.mapView?{center:UI.mapView.center,zoom:UI.mapView.zoom}:b?{bounds:b,fitBoundsOptions:{padding:36}}:{center:[c.lon,c.lat],zoom:14}),
+    style:{version:8,sources:{
+      sat:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Imagery © Esri, Maxar, Earthstar Geographics'},
+      topo:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Map © Esri'},
+      polys:{type:'geojson',data:D.polys},lines:{type:'geojson',data:D.lines},draft:{type:'geojson',data:D.draft}},
+     layers:[{id:'bg',type:'background',paint:{'background-color':sat?'#2F3A2C':cv('--surf2')}},
+      {id:'sat',type:'raster',source:'sat',layout:{visibility:st==='sat'?'visible':'none'}},
+      {id:'topo',type:'raster',source:'topo',layout:{visibility:st==='topo'?'visible':'none'},paint:{'raster-opacity':dark?.75:1}},
+      {id:'bnd-fill',type:'fill',source:'polys',paint:{'fill-color':cv('--cu'),'fill-opacity':sat?.05:.07}},
+      {id:'bnd',type:'line',source:'polys',layout:lineCap,paint:{'line-color':sat?'#ffffff':cv('--ink'),'line-width':2.5,'line-dasharray':[2.5,1.6]}},
+      {id:'road',type:'line',source:'lines',filter:['==',['get','kind'],'road'],layout:lineCap,paint:{'line-color':sat?'#F3EEE2':'#7D848C','line-width':['interpolate',['linear'],['zoom'],13,2.5,18,6]}},
+      {id:'trail',type:'line',source:'lines',filter:['==',['get','kind'],'trail'],layout:lineCap,paint:{'line-color':sat?'#FFB38A':cv('--cu'),'line-width':['interpolate',['linear'],['zoom'],13,2,18,4.5],'line-dasharray':[1,1.4]}},
+      {id:'water-c',type:'line',source:'lines',filter:['==',['get','kind'],'creek'],layout:lineCap,paint:{'line-color':'#6FA3C9','line-width':['interpolate',['linear'],['zoom'],13,5,18,16],'line-opacity':['case',['==',['get','inter'],1],.22,.38]}},
+      {id:'water',type:'line',source:'lines',filter:['==',['get','kind'],'creek'],layout:lineCap,paint:{'line-color':sat?'#8EC5EA':'#3E6E91','line-width':['interpolate',['linear'],['zoom'],13,2,18,5]}},
+      {id:'water-flow',type:'line',source:'lines',filter:['==',['get','kind'],'creek'],layout:{'line-cap':'round'},paint:{'line-color':'#ffffff','line-width':1.5,'line-opacity':.85,'line-dasharray':[0,4,3]}},
+      {id:'hit',type:'line',source:'lines',paint:{'line-color':'#000','line-width':22,'line-opacity':0}},
+      {id:'draft',type:'line',source:'draft',filter:['==',['geometry-type'],'LineString'],layout:lineCap,paint:{'line-color':'#F2C14E','line-width':4}},
+      {id:'draft-pt',type:'circle',source:'draft',filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':6,'circle-color':'#fff','circle-stroke-color':'#B07A00','circle-stroke-width':3}}]}});
+  LM={map,el,markers:[]};
+  map.addControl(new maplibregl.AttributionControl({compact:true}),'bottom-right');
+  map.addControl(new maplibregl.ScaleControl({unit:'imperial',maxWidth:110}),'bottom-left');
+  map.touchZoomRotate.disableRotation();
+  map.on('error',e=>{if(e&&(e.sourceId==='sat'||e.sourceId==='topo')&&!UI.tilesBlocked){UI.tilesBlocked=true;const n=$('#tilenote');if(n)n.hidden=false}});
+  map.on('moveend',()=>{UI.mapView={center:map.getCenter().toArray(),zoom:map.getZoom()}});
+  map.on('load',()=>{lmMarkers(c);if(UI.tilesBlocked&&st!=='plain'){const n=$('#tilenote');if(n)n.hidden=false}lmApplyLayers();
+    if(!RM()){const seq=[[0,4,3],[.5,4,2.5],[1,4,2],[1.5,4,1.5],[2,4,1],[2.5,4,.5],[3,4,0],[0,.5,3,3.5],[0,1,3,3],[0,1.5,3,2.5],[0,2,3,2],[0,2.5,3,1.5],[0,3,3,1],[0,3.5,3,.5]];let i=0,last=0;
+      const step=t=>{if(!LM||LM.map!==map)return;if(t-last>90){last=t;i=(i+1)%seq.length;try{map.setPaintProperty('water-flow','line-dasharray',seq[i])}catch(e){return}}requestAnimationFrame(step)};requestAnimationFrame(step)}});
+  map.on('mouseenter','hit',()=>{if(!UI.trace&&!UI.setCamp)map.getCanvas().style.cursor='pointer'});map.on('mouseleave','hit',()=>{map.getCanvas().style.cursor=''});
+  map.on('click',e=>{
+    if(UI.trace){UI.trace.pts.push([+e.lngLat.lng.toFixed(6),+e.lngLat.lat.toFixed(6)]);lmRefresh(c);lmTraceBar();return}
+    if(UI.setCamp){UI.setCamp=false;const p={name:'Camp',kind:'camp',lat:+e.lngLat.lat.toFixed(6),lng:+e.lngLat.lng.toFixed(6)};c.geo.points=(c.geo.points||[]).filter(x=>x.kind!=='camp');c.geo.points.push(p);
+      const ok=recomputeCrossings(c);c.stands.filter(s=>s.lat!=null).forEach(s=>s.distMi=+distMi(p,s).toFixed(2));save();lmTraceBar();lmMarkers(c);toast(ok?'Camp set — creek-crossing flags and distances updated':'Camp set');return}
+    const f=map.queryRenderedFeatures([[e.point.x-8,e.point.y-8],[e.point.x+8,e.point.y+8]],{layers:['hit']})[0];if(!f)return;
+    const l=c.geo.lines[f.properties.i];if(!l)return;
+    new maplibregl.Popup({offset:8,maxWidth:'280px',className:'lmpop'}).setLngLat(e.lngLat).setHTML(`<b>${esc(l.name)}</b><div class="sm mut">${l.src==='usgs'?'From USGS stream map':l.src==='drawn'?'Drawn in BuckBase':'From your Google Earth file'}</div>
+      <div class="lmkinds">${[['creek','Creek / water'],['trail','Trail'],['road','Road']].map(([k,t])=>`<button class="btn ${l.kind===k?'on':''}" data-act="mlLineKind" data-i="${f.properties.i}" data-k="${k}">${t}</button>`).join('')}<button class="btn ghost" data-act="mlLineKind" data-i="${f.properties.i}" data-k="remove">Remove</button></div>`).addTo(map);
+  });
+}
+function lmMarkers(c){
+  if(!LM)return;LM.markers.forEach(m=>m.remove());LM.markers=[];const map=LM.map;
+  const ns=nextSession(c);const R=rankStands(c,ns.ymd,ns.ses,wxFor(c));const by={};R.all.forEach(x=>by[x.stand.id]=x);
+  const add=(el,ll,cls)=>{el.classList.add('lmk',cls);const m=new maplibregl.Marker({element:el,anchor:'bottom'}).setLngLat(ll).addTo(map);LM.markers.push(m);return m};
+  c.stands.filter(s=>s.lat!=null).forEach((s,i)=>{const x=by[s.id];const state=x&&x.excluded?(x.resv?'res':'out'):'';
+    const el=document.createElement('button');el.type='button';el.className=`mst t${esc(s.tier)} ${state}`;el.style.animationDelay=Math.min(i,20)*30+'ms';el.setAttribute('aria-label',s.name);
+    el.innerHTML=`<span class="ml">${esc(s.name)}</span><i></i>`;
+    el.addEventListener('click',ev=>{ev.stopPropagation();if(UI.trace||UI.setCamp)return;
+      new maplibregl.Popup({offset:26,maxWidth:'270px',className:'lmpop'}).setLngLat([s.lng,s.lat]).setHTML(`<b style="font-size:17px">${esc(s.name)}</b>
+       <div class="sm mut">Tier ${esc(s.tier)} · ${esc(s.type)}${s.distMi!=null?` · ${s.distMi} mi from camp`:''}${s.crossing?' · crosses creek':''}</div>
+       ${x?(x.excluded?`<div class="sm" style="color:var(--bad);margin-top:4px">${esc(x.excluded)}</div>`:x.fit!=null?`<div class="sm" style="margin-top:4px"><b>${x.fit}</b>/100 fit ${esc(sesLabel(c,ns.ymd,ns.ses).toLowerCase())}</div>`:''):''}
+       <div class="lmkinds"><a class="btn pri" href="#stand-${esc(s.id)}">Open stand</a><a class="btn" href="${gmapsTo(s.lat,s.lng)}" target="_blank" rel="noopener">Directions</a></div>`).addTo(map)});
+    add(el,[s.lng,s.lat],'k-stand')});
+  c.cameras.filter(k=>k.lat!=null).forEach(k=>{const el=document.createElement('button');el.type='button';el.className='mcam';el.setAttribute('aria-label',k.name);el.innerHTML=I.cam;
+    el.addEventListener('click',ev=>{ev.stopPropagation();new maplibregl.Popup({offset:16,className:'lmpop'}).setLngLat([k.lng,k.lat]).setHTML(`<b>${esc(k.name)}</b><div class="sm mut">${esc(k.model||'Tactacam')}</div><div class="lmkinds"><a class="btn" href="#cameras">Cameras</a></div>`).addTo(map)});
+    add(el,[k.lng,k.lat],'k-cam')});
+  (c.geo.points||[]).filter(p=>!['camera','stand','skip'].includes(p.kind)).forEach(p=>{const el=document.createElement('div');el.className='mpt';
+    el.innerHTML=`<span>${{camp:'⌂',gate:'G',parking:'P',crossing:'✕',plot:'F',feeder:'f'}[p.kind]||'•'}</span><em>${esc(p.name)}</em>`;add(el,[p.lng,p.lat],'k-other')});
+}
+function lmApplyLayers(){if(!LM)return;const L=UI.layers;const vis=(ids,on)=>ids.forEach(id=>{try{LM.map.setLayoutProperty(id,'visibility',on?'visible':'none')}catch(e){}});
+  vis(['water-c','water','water-flow'],L.creek!==false);vis(['trail','road'],L.routes!==false);
+  LM.el.closest('.lmwrap')?.classList.toggle('no-stands',L.stands===false);LM.el.closest('.lmwrap')?.classList.toggle('no-cams',L.cameras===false)}
+function lmTraceBar(){const b=$('#tracebar');if(!b)return;const T=UI.trace;
+  if(UI.setCamp){b.hidden=false;b.innerHTML=`<span class="grow"><b>Tap where camp is.</b> Used for the creek-crossing check and distances.</span><button class="btn" data-act="mlCancel">Cancel</button>`;return}
+  if(!T){b.hidden=true;return}b.hidden=false;
+  b.innerHTML=`<span class="grow"><b>Tap along the ${esc(T.kind==='creek'?'creek':T.kind)}</b> · ${T.pts.length} point${T.pts.length===1?'':'s'}</span><button class="btn" data-act="mlUndo" ${T.pts.length?'':'disabled'}>Undo</button><button class="btn cu" data-act="mlDone" ${T.pts.length>1?'':'disabled'}>Done</button><button class="btn ghost" data-act="mlCancel">Cancel</button>`}
+
+/* ---------- USGS National Hydrography Dataset: streams around the property ---------- */
+function nhdUrl(c){const b=lmBounds(c,.15);if(!b)return null;const[[w,s],[e,n]]=b;
+  return `https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/6/query?geometry=${w.toFixed(5)},${s.toFixed(5)},${e.toFixed(5)},${n.toFixed(5)}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=gnis_name,fcode&returnGeometry=true&outSR=4326&f=geojson`}
+function addUsgsStreams(c,j){
+  const b=lmBounds(c,.25);const[[w,s],[e,n]]=b;const inside=p=>p[0]>=w&&p[0]<=e&&p[1]>=s&&p[1]<=n;
+  c.geo.lines=(c.geo.lines||[]).filter(l=>l.src!=='usgs');let k=0;
+  for(const f of (j.features||[])){const g=f.geometry;if(!g)continue;const parts=g.type==='MultiLineString'?g.coordinates:g.type==='LineString'?[g.coordinates]:[];
+    const p=f.properties||{};const name=p.gnis_name||p.GNIS_NAME||'Unnamed stream';const inter=String(p.fcode||p.FCODE)==='46003';
+    for(const line of parts){let run=[];const flush=()=>{if(run.length>1){c.geo.lines.push({name,kind:'creek',pts:run,src:'usgs',inter});k++}run=[]};
+      for(const pt of line){if(inside(pt))run.push([+pt[0].toFixed(6),+pt[1].toFixed(6)]);else flush()}flush()}}
+  recomputeCrossings(c);return k;
+}
+async function findCreeks(c){
+  const url=nhdUrl(c);if(!url)return toast('Import your property first');
+  toast('Looking up streams from USGS…');
+  try{const r=await fetch(url);if(!r.ok)throw Error(r.status);const j=await r.json();const n=addUsgsStreams(c,j);save();render();
+    toast(n?`Added ${n} stream section${n>1?'s':''} from the USGS stream map${campPt(c)?' — crossing flags updated':''}`:'USGS shows no streams on the property')}
+  catch(e){openDialog('Get the creeks from USGS',`<p style="margin-top:12px">This preview can't reach the USGS stream map directly (it will on your own BuckBase site). Two quick steps instead:</p>
+    <ol class="steps"><li><a href="${esc(url)}" target="_blank" rel="noopener"><b>Open the USGS stream map for your property</b></a> — your browser shows or downloads a file of map data.</li>
+    <li>Save it (it's a .json / .geojson file), then come back and use <b>Import again / add pins</b> to bring it in. The streams come in marked as creeks.</li></ol>
+    <p class="hint">The data comes from the USGS National Hydrography Dataset — the same streams Google shows on its map.</p>`)}
+}
+
+/* ============ DIALOGS ============ */
+const dlg=$('#dlg');
+function openDialog(title,body,{submit='Save',onSubmit,cancel='Cancel',danger,extra=''}={}){
+  dlg.innerHTML=`<form method="dialog" id="df" novalidate><div class="dh"><h2>${esc(title)}</h2><button type="button" class="btn ghost" data-act="close" aria-label="Close">${I.close}</button></div>
+  <div class="db">${body}<p class="hint" id="derr" role="alert" style="color:var(--bad)"></p>${extra}</div>
+  ${onSubmit?`<div class="df"><button type="button" class="btn" data-act="close">${cancel}</button><button type="submit" class="btn ${danger?'danger':'cu'}">${submit}</button></div>`:''}</form>`;
+  dlg.showModal();
+  const f=$('#df');f.onsubmit=e=>{e.preventDefault();if(!onSubmit)return;try{const v=Object.fromEntries(new FormData(f));f.querySelectorAll('input[type=checkbox]').forEach(cb=>{if(cb.name&&!cb.dataset.multi)v[cb.name]=cb.checked});
+    f.querySelectorAll('[data-multi]').forEach(cb=>{(v[cb.name+'[]']=v[cb.name+'[]']||[]);if(cb.checked)v[cb.name+'[]'].push(cb.value)});
+    if(onSubmit(v)!==false){save();dlg.close();render()}}catch(err){$('#derr').textContent=err.message}};
+  setTimeout(()=>{const fi=dlg.querySelector('.db input:not([type=hidden]),.db select,.db button');fi&&fi.focus()},30);
+}
+function confirmDialog(title,text,label,fn){openDialog(title,`<p style="margin-top:12px">${esc(text)}</p>`,{submit:label,danger:true,onSubmit:()=>{fn();}})}
+function toast(t){const d=document.createElement('div');d.className='toast';d.setAttribute('role','status');d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),2600)}
+const fld=(n,l,v='',type='text',a='')=>`<label for="i_${n}">${l}</label><input id="i_${n}" name="${n}" type="${type}" value="${esc(v)}" ${a}>`;
+const sel=(n,l,opts,v)=>`<label for="i_${n}">${l}</label><select id="i_${n}" name="${n}">${opts.map(o=>{const[val,lab]=Array.isArray(o)?o:[o,o];return `<option value="${esc(val)}" ${String(val)===String(v)?'selected':''}>${esc(lab)}</option>`}).join('')}</select>`;
+const stepper=(n,l,v=0)=>`<label>${l}</label><div class="stepper"><button type="button" data-act="step" data-n="${n}" data-d="-1" aria-label="Fewer">−</button><output id="o_${n}">${v}</output><button type="button" data-act="step" data-n="${n}" data-d="1" aria-label="More">+</button></div><input type="hidden" name="${n}" id="h_${n}" value="${v}">`;
+
+function planDialog(c,p){
+  const isNew=!p;const ns=nextSession(c);
+  p=p||{ymd:UI.pickYmd||ns.ymd,session:UI.pickSes||ns.ses,standIds:[...c.shortlist],brief:'04:30',depart:'05:15',end:'09:30',notify:{briefing:true,changes:true,depart:true,checkin:true}};
+  const today=ymdOf(now(),c.tz);const days=Array.from({length:7},(_,i)=>addDays(today,i));
+  const ids=[...new Set([...p.standIds,...c.shortlist])];
+  openDialog(isNew?'Monitor these stands':'Edit hunt plan',`
+   ${sel('ymd','Hunt day',days.map(d=>[d,fDay(atLocal(d,'12:00',c.tz),c.tz)]),p.ymd)}${sel('session','Session',[['AM','Morning'],['PM','Evening']],p.session)}
+   <label>Candidate stands</label><div class="chips">${ids.map(id=>`<label><input type="checkbox" name="st" data-multi value="${esc(id)}" ${p.standIds.includes(id)?'checked':''}>${esc(standById(c,id)?.name||id)}</label>`).join('')}</div>
+   <p class="hint">Saving doesn't reserve a stand. Reserve from the picker if you want to hold it.</p>
+   <div class="f3">${fld('brief','Briefing at',p.brief,'time','required')}${fld('depart','Leave camp',p.depart,'time')}${fld('end','Done by',p.end,'time','required')}</div>
+   <label>Notify me about</label>${[['briefing','Morning-of briefing'],['changes','Meaningful changes only (wind shift ≥45°, best stand changes, stand unavailable, creek or rain changes)'],['depart','Departure reminder'],['checkin','“How was your hunt?” afterwards']].map(([k,l])=>`<label class="check"><input type="checkbox" name="n_${k}" ${p.notify[k]?'checked':''}>${l}</label>`).join('')}
+   <p class="hint">${SI.unk} Push notifications aren't connected in this prototype — preferences are saved and the briefing can be previewed.</p>`,
+   {submit:isNew?'Save plan':'Save changes',onSubmit:v=>{
+     const st=v['st[]']||[];if(!st.length)throw Error('Choose at least one stand.');
+     const np={...p,ymd:v.ymd,session:v.session,standIds:st,brief:v.brief,depart:v.depart,end:v.end,notify:{briefing:v.n_briefing,changes:v.n_changes,depart:v.n_depart,checkin:v.n_checkin}};
+     np.snapshot=snapshotFor(c,np.ymd,np.session,st,wxFor(c),now());
+     if(isNew){np.id=newId('pl');np.created=now();np.src='user';np.done=null;c.plans.unshift(np);c.shortlist=[];toast('Plan saved');location.hash='plans'}
+     else Object.assign(p,np);
+   }});
+}
+function checkinDialog(c,p){
+  const first=`<p class="mut" style="margin:10px 0 14px">${esc(sesLabel(c,p.ymd,p.session))}</p><div class="outcome">
+    <button type="button" class="btn" data-act="outcome" data-o="Saw nothing">${SI.unk}Didn't see anything</button>
+    <button type="button" class="btn" data-act="outcome" data-o="Saw wildlife">${I.eye}Saw wildlife</button>
+    <button type="button" class="btn" data-act="outcome" data-o="Harvested">${I.target}Harvested an animal</button></div>
+    <p class="hint" style="margin-top:14px">Empty sits matter — they tell BuckBase which stands are quiet.</p>
+    <button type="button" class="btn ghost" data-act="skipCheckin" data-id="${p.id}" style="margin-top:6px">Skip for now</button>`;
+  openDialog('How was your hunt?',first);
+  dlg.dataset.plan=p.id;
+}
+function checkinDetails(c,p,outcome){
+  const opts=p.standIds.map(id=>[id,standById(c,id)?.name||'Removed stand']).concat(c.stands.filter(s=>!p.standIds.includes(s.id)).map(s=>[s.id,s.name]));
+  openDialog(outcome==='Saw nothing'?'Logged: nothing seen':outcome,`
+   ${sel('stand','Stand you hunted',opts,p.standIds[0])}
+   ${outcome!=='Saw nothing'?`<div class="f2"><div>${stepper('bucks','Bucks',0)}</div><div>${stepper('does','Does',outcome==='Saw wildlife'?1:0)}</div></div>
+    <label>Other wildlife</label><div class="chips">${[...new Set([...(c.species||[]).filter(x=>!['Buck','Doe'].includes(x)),'Coyote'])].map(o=>`<label><input type="checkbox" name="oth" data-multi value="${o}">${o}</label>`).join('')}</div>
+    <label>When</label><div class="chips">${['First hour','Mid-hunt','Last hour'].map(o=>`<label><input type="checkbox" name="tm" data-multi value="${o}">${o}</label>`).join('')}</div>`:''}
+   ${outcome==='Harvested'?`${sel('sex','What did you kill?',[...new Set([...(c.species||[]),'Other'])],(c.species||['Buck'])[0])}<div class="f2"><div>${fld('hpts','Points','','number','min="0" inputmode="numeric"')}</div><div>${fld('hlb','Weight (lb)','','number','min="0" inputmode="numeric"')}</div></div>`:''}
+   <details class="more" ${outcome==='Harvested'?'open':''}><summary>Notes & photos (optional)</summary>${fld('notes','Notes')}<label for="i_photos">Photos</label><input id="i_photos" type="file" accept="image/*" multiple></details>
+   <p class="hint">Saved with the stand, you, the date and ${c.demo?'the demo forecast for that hunt':'any wind you entered'}.</p>`,
+   {submit:'Save',onSubmit:v=>{
+     const b=+v.bucks||0,d=+v.does||0;const {hrs}=windowHours(c,p.ymd,p.session,wxFor(c));const ws=summarizeWind(hrs);
+     const files=[...($('#i_photos')?.files||[])];const ids=files.map(()=>newId('ph'));
+     const r={id:newId('r'),kind:'sit',standId:v.stand,hunter:c.me,t:atLocal(p.ymd,p.session==='AM'?'06:00':'15:30',c.tz),session:p.session,outcome,deer:b+d,bucks:b,does:d,other:v['oth[]']||[],times:v['tm[]']||[],
+       notes:v.notes||'',wx:ws?{dir:ws.dir,spd:ws.spd,src:c.demo&&UI.wx.mode==='demo'?'demo':'manual'}:null,src:'user'};
+     if(outcome==='Harvested')r.harvest={species:v.sex,pts:v.hpts?+v.hpts:null,lb:v.hlb?+v.hlb:null,spread:null,detail:'',photos:ids};
+     c.records.unshift(r);p.done={outcome,standId:v.stand,at:now()};storePhotos(files,ids);if(outcome==='Harvested')setTimeout(()=>burst(),120);toast(outcome==='Harvested'?'Logged — it\'s on the Kills page':'Hunt logged');
+   }});
+}
+function recordDialog(c,kind,standId){
+  openDialog(kind==='harvest'?'Add kill':'Add record',`
+   ${sel('kind','Type',[['sighting','Sighting'],['sit','Sit (stand hunt)'],['maint','Maintenance']],kind)}<p class="hint">Got one? Use <b>Add kill</b> so it lands on the Kills page with photos.</p>
+   ${sel('stand','Stand',[['','Camp / other'],...c.stands.map(s=>[s.id,s.name])],standId)}
+   ${fld('when','Date & time',fmtr(c.tz,{year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()).replace(/(\d+)\/(\d+)\/(\d+)/,'$3-$1-$2')+'T'+fmtr(c.tz,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date()),'datetime-local','required')}
+   <div class="f2"><div>${stepper('bucks','Bucks',kind==='harvest'?1:0)}</div><div>${stepper('does','Does',0)}</div></div>
+   ${fld('notes','Notes')}`,
+   {submit:'Save record',onSubmit:v=>{
+     const [d,tm]=v.when.split('T');if(!d)throw Error('Enter a date.');const t=atLocal(d,tm||'12:00',c.tz);if(t>now()+HOUR)throw Error('That time is in the future.');
+     const b=+v.bucks||0,dd=+v.does||0;
+     const r={id:newId('r'),kind:v.kind,standId:v.stand,hunter:c.me,t,deer:b+dd,bucks:b,does:dd,other:[],notes:v.notes,src:'user',outcome:v.kind==='harvest'?'Harvested':b+dd?'Saw wildlife':'Saw nothing',session:localHour(t,c.tz)<12?'AM':'PM'};
+     c.records.unshift(r);c.records.sort((a,b)=>b.t-a.t);toast('Record saved');
+   }});
+}
+function standDialog(c,s){
+  const isNew=!s;s=s||{name:'',tier:'B',type:'Ladder',wind:Object.fromEntries(DIRS.map(d=>[d,0])),travel:10,crossing:false,route:'',coords:'',link:'',notes:'',condition:'Good',feederId:null,cameraId:null,plotId:null};
+  openDialog(isNew?'Add stand':'Edit stand',`
+   ${fld('name','Stand name',s.name,'text','required maxlength="60"')}
+   <div class="f2"><div>${sel('tier','Tier',[['A','A — best'],['B','B'],['C','C'],['Unrated','Unrated']],s.tier)}</div><div>${sel('type','Stand type',['Box blind','Ladder','Lock-on','Ground blind','Tripod','Other'],s.type)}</div></div>
+   <label>Wind ratings</label><p class="hint" style="margin-top:0">Rate each wind direction (where it blows from) for this stand. Several can be "Best".</p>
+   <div class="rategrid">${DIRS.map(d=>`<div><label for="w_${d}" style="margin:6px 0 4px">${d}</label><select id="w_${d}" name="w_${d}">${['Avoid','Poor','Good','Best'].map((l,i)=>`<option value="${i}" ${s.wind[d]===i?'selected':''}>${l}</option>`).join('')}</select></div>`).join('')}</div>
+   <div class="f2"><div>${fld('travel','Travel from camp (min)',s.travel,'number','min="0" max="240" inputmode="numeric"')}</div><div>${sel('condition','Condition',['Good','Needs repair','Unsafe'],s.condition)}</div></div>
+   <label class="check"><input type="checkbox" name="crossing" ${s.crossing?'checked':''}>Access requires the creek crossing</label>
+   ${fld('route','Access route',s.route)}
+   ${fld('coords','GPS — paste coordinates or a Google Maps link',s.coords,'text','placeholder="30.7871, -91.3802"')}<p class="hint">In Google Maps, press and hold on the stand, then tap the coordinates to copy them.</p>
+   ${fld('link','External map link (HuntStand, onX, Google Maps)',s.link,'url','placeholder="https://"')}
+   ${sel('feederId','Feeder',[['','None'],...c.feeders.map(f=>[f.id,f.name])],s.feederId||'')}
+   ${sel('cameraId','Camera',[['','None'],...c.cameras.map(k=>[k.id,k.name])],s.cameraId||'')}
+   ${sel('plotId','Food plot',[['','None'],...c.plots.map(p=>[p.id,p.name])],s.plotId||'')}
+   ${fld('notes','Notes',s.notes)}`,
+   {submit:isNew?'Add stand':'Save stand',extra:!isNew&&can(c,'admin')?`<button type="button" class="btn danger" data-act="delStand" data-id="${esc(s.id)}" style="margin-top:18px;width:100%">Delete stand</button>`:'',onSubmit:v=>{
+     if(!v.name.trim())throw Error('Give the stand a name.');
+     let ll=null;if(v.coords.trim()){ll=parseLatLng(v.coords)||coordsOf(v.coords);if(!ll)throw Error('Couldn\'t find coordinates. Paste them like "30.7871, -91.3802" or a full Google Maps link.');v.coords=`${ll.lat.toFixed(6)}, ${ll.lng.toFixed(6)}`}
+     if(v.link&&!/^https?:\/\//i.test(v.link))throw Error('Map link must start with http:// or https://');
+     const wind=Object.fromEntries(DIRS.map(d=>[d,+v['w_'+d]]));
+     const o={lat:ll?ll.lat:null,lng:ll?ll.lng:null,needsWind:DIRS.every(d=>!wind[d])&&!!s.needsWind,name:v.name.trim(),tier:v.tier,type:v.type,wind,travel:+v.travel||0,condition:v.condition,crossing:v.crossing,route:v.route,coords:v.coords.trim(),link:v.link.trim(),notes:v.notes,feederId:v.feederId||null,cameraId:v.cameraId||null,plotId:v.plotId||null};
+     const sid=isNew?newId('s'):s.id;
+     for(const[k,arr,fk]of[['feederId',c.feeders,'standId'],['cameraId',c.cameras,'standId'],['plotId',c.plots,'standId']]){
+       arr.forEach(x=>{if(x[fk]===sid&&x.id!==o[k])x[fk]=null});const it=arr.find(x=>x.id===o[k]);
+       if(it){const prev=c.stands.find(z=>z.id!==sid&&z[k]===it.id);if(prev)prev[k]=null;it[fk]=sid}}
+     if(isNew){c.stands.push({...o,id:sid,x:500+Math.round((Math.random()-.5)*300),y:240,src:'user'});location.hash='stand-'+sid}
+     else Object.assign(s,o,{edited:true});
+     syncStandXY(c);toast('Stand saved');
+   }});
+}
+function feederDialog(c,f,standId){
+  const isNew=!f;f=f||{name:(standById(c,standId)?.name||'New')+' feeder',standId:standId||'',capacity:300,fillLb:0,fillT:now(),rate:.2,sec:6,cycles:3,bagLb:50,notes:''};
+  const k=feederCalc(f);
+  openDialog(isNew?'Add feeder':'Edit feeder',`${fld('name','Feeder name',f.name,'text','required')}
+   ${sel('standId','Assigned stand',[['','Unassigned'],...c.stands.map(s=>[s.id,s.name])],f.standId||'')}
+   <div class="f2"><div>${fld('capacity','Capacity (lb)',f.capacity,'number','min="1" step="any" required')}</div><div>${fld('amount','Current amount (lb)',isNew?0:Math.round(k.rem),'number','min="0" step="any" required')}</div></div>
+   <p class="hint">Changing the current amount resets the estimate from now.</p>
+   <div class="f3"><div>${fld('rate','Rate (lb/sec)',f.rate,'number','min="0" step="any"')}</div><div>${fld('sec','Seconds/cycle',f.sec,'number','min="0" step="any"')}</div><div>${fld('cycles','Cycles/day',f.cycles,'number','min="0" step="1"')}</div></div>
+   <p class="hint">Calibrate the rate by catching one cycle in a bucket and weighing it.</p>
+   ${fld('bagLb','Feed bag (lb)',f.bagLb,'number','min="1"')}${fld('notes','Maintenance notes',f.notes)}`,
+   {submit:'Save feeder',onSubmit:v=>{
+     const cap=+v.capacity,amt=+v.amount;if(!(cap>0))throw Error('Capacity must be above zero.');if(amt>cap)throw Error('Current amount can\'t exceed capacity.');
+     const o={name:v.name,standId:v.standId||null,capacity:cap,rate:+v.rate||0,sec:+v.sec||0,cycles:+v.cycles||0,bagLb:+v.bagLb||50,notes:v.notes};
+     if(isNew||Math.round(amt)!==Math.round(k.rem)){o.fillLb=amt;o.fillT=now()}
+     const id=isNew?newId('f'):f.id;
+     c.stands.forEach(s=>{if(s.feederId===id&&s.id!==o.standId)s.feederId=null});const st=standById(c,o.standId);if(st)st.feederId=id;
+     if(isNew)c.feeders.push({...o,id,src:'user',lastMaint:now()});else Object.assign(f,o);toast('Feeder saved');
+   }});
+}
+
+/* ============ ACTIONS (event delegation) ============ */
+const A={
+  go:el=>{location.hash=el.dataset.h},
+  demoLogin:()=>{STORE.signedIn=true;save();location.hash='camps'},
+  signout:()=>{STORE.signedIn=false;STORE.campId=null;save();location.hash='login'},
+  openCamp:(el,e)=>{e.preventDefault();STORE.campId=el.dataset.id;UI.homeKey=null;UI.pickYmd=null;UI.pickSes=null;UI.wx.mode=camp().demo?'demo':'manual';save();location.hash='home';render()},
+  createCamp:()=>openDialog('Create a camp',`${fld('name','Camp name','','text','required maxlength="60"')}${fld('place','Town / parish','')}<label>Game you hunt here</label><div class="chips">${['Buck','Doe','Hog','Bear','Turkey','Duck','Squirrel','Rabbit','Coyote'].map(k=>`<label><input type="checkbox" name="sp" data-multi value="${k}" ${['Buck','Doe','Hog'].includes(k)?'checked':''}>${k}</label>`).join('')}</div>${fld('spx','Anything else? (comma separated)','')}
+    <div class="f2"><div>${fld('lat','Latitude (optional)','','text','inputmode="decimal" placeholder="30.79"')}</div><div>${fld('lon','Longitude','','text','inputmode="decimal" placeholder="-91.38"')}</div></div>
+    <p class="hint">A nearby town coordinate is enough for sunrise/sunset. Leave blank to use St. Francisville. Property boundaries are imported later.</p>`,
+    {submit:'Create camp',onSubmit:v=>{if(!v.name.trim())throw Error('Name the camp.');const lat=v.lat?+v.lat:DEMO_GEO.lat,lon=v.lon?+v.lon:DEMO_GEO.lon;if(isNaN(lat)||isNaN(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw Error('Check the coordinates.');
+      const sp=[...(v['sp[]']||[]),...(v.spx||'').split(',').map(x=>x.trim()).filter(Boolean)];if(!sp.length)throw Error('Pick at least one animal.');
+      const id=newId('camp');STORE.camps.push({id,species:sp,projects:[],events:[],draws:[],deleted:[],families:[],wanted:[],invites:[],name:v.name.trim(),place:v.place,lat,lon,tz:Intl.DateTimeFormat().resolvedOptions().timeZone||'America/Chicago',demo:false,me:ME,role:'Admin',members:[{id:newId('m'),name:ME,role:'Admin',since:ymdOf(Date.now(),Intl.DateTimeFormat().resolvedOptions().timeZone||'America/Chicago'),familyId:''}],stands:[],feeders:[],cameras:[],plots:[],records:[],crossings:[],reservations:[],equipment:[],plans:[],shortlist:[],rules:''});if(TACSYNC&&!STORE.tacCamp){STORE.tacCamp=id;applyTacSync()}toast('Camp created');}}),
+  joinCamp:()=>openDialog('Join a camp',`${fld('code','Invite code','','text','autocomplete="off" placeholder="ABC-123" style="text-transform:uppercase;letter-spacing:.1em;font-weight:700"')}<p class="hint">It's in the text you were sent. Tapping the link in that text does the same thing.</p>`,
+    {submit:'Continue',onSubmit:v=>{const k=(v.code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(k.length!==6)throw Error('Codes are 6 letters and numbers.');dlg.close();location.hash='join-'+k;return false}}),
+  invite:()=>{dlg.open&&dlg.close();inviteDialog(camp())},
+  shareInv:el=>{const c=camp();shareInvite(c,c.invites.find(i=>i.code===el.dataset.id))},
+  revokeInv:el=>{const c=camp(),inv=c.invites.find(i=>i.code===el.dataset.id);inv.revoked=true;save();render();toast('Invite turned off')},
+  copyText:async el=>{try{await navigator.clipboard.writeText(el.dataset.t);toast('Copied')}catch(e){const t=$('#invmsg');if(t){t.select();toast('Selected — press copy')}else toast('Copy was blocked')}},
+  member:el=>{const c=camp();dlg.open&&dlg.close();memberDialog(c,c.members.find(m=>m.id===el.dataset.id))},
+  saveMember:el=>{const c=camp(),m=c.members.find(x=>x.id===el.dataset.id);const n=$('#i_mname').value.trim();if(!n)return toast('Name can\'t be empty');
+    const old=m.name;Object.assign(m,{name:n,role:$('#i_mrole').value,familyId:$('#i_mfam').value,since:$('#i_msince').value||m.since,edited:true});
+    if(old!==n){c.records.forEach(r=>{if(r.hunter===old)r.hunter=n});c.reservations.forEach(r=>{if(r.by===old)r.by=n});if(c.me===old)c.me=n}
+    save();dlg.close();render();toast('Member saved')},
+  removeMember:el=>{const c=camp(),m=c.members.find(x=>x.id===el.dataset.id);dlg.close();confirmDialog(`Remove ${m.name}?`,'They lose access to this camp. Their kills and hunts stay in the camp history.','Remove',()=>{c.members=c.members.filter(x=>x!==m)})},
+  homeSes:el=>{UI.homeKey={ymd:el.dataset.y,ses:el.dataset.s};render()},
+  pickFrom:el=>{UI.pickYmd=el.dataset.y;UI.pickSes=el.dataset.s},
+  pickSes:el=>{UI.pickSes=el.dataset.s;render()},
+  wxMode:el=>{UI.wx.mode=el.dataset.m;render()},
+  toggleSave:el=>{const c=camp(),id=el.dataset.id,i=c.shortlist.indexOf(id);if(i>=0)c.shortlist.splice(i,1);else c.shortlist.push(id);save();render();toast(i>=0?'Removed from saved':'Saved — not reserved')},
+  reserve:el=>{const c=camp(),id=el.dataset.id;const ymd=UI.pickYmd||nextSession(c).ymd,ses=UI.pickSes||nextSession(c).ses;
+    const i=c.reservations.findIndex(r=>r.standId===id&&r.ymd===ymd&&r.session===ses&&r.by===c.me);
+    if(i>=0){c.reservations.splice(i,1);toast('Reservation released')}else{c.reservations.push({standId:id,ymd,session:ses,by:c.me,src:'user'});toast(`Reserved for ${sesLabel(c,ymd,ses).toLowerCase()}`)}save();render()},
+  newPlan:()=>planDialog(camp()),
+  editPlan:el=>planDialog(camp(),camp().plans.find(p=>p.id===el.dataset.id)),
+  delPlan:el=>confirmDialog('Delete this plan?','The plan is removed. Journal records stay.','Delete plan',()=>{const c=camp();c.plans=c.plans.filter(p=>p.id!==el.dataset.id)}),
+  preview:el=>{const c=camp(),p=c.plans.find(x=>x.id===el.dataset.id),b=briefing(c,p,wxFor(c));
+    openDialog('Briefing preview',`<p class="mut" style="margin-top:12px">What a ${esc(p.brief)} notification would say, using current ${c.demo&&UI.wx.mode==='demo'?'demo forecast':'manual wind'}:</p>
+     <div class="card" style="margin-top:10px;border-left:4px solid var(--cu)"><div class="row sp"><b>BuckBase · ${esc(c.name)}</b><span class="sm mut">${esc(p.brief)}</span></div><p style="margin-top:6px">${esc(b.text)}</p></div>
+     <h3 style="margin-top:16px">Would also notify</h3>${b.changes.length?why(b.changes.map(x=>['warn',x])):'<p class="mut">No meaningful changes — no extra alert would be sent.</p>'}
+     <div style="margin-top:16px">${statusBox('unk','Not sent','Push delivery requires hosting, a service worker and a scheduler. This preview is generated in the page only.')}</div>`)},
+  checkin:el=>{const c=camp();checkinDialog(c,c.plans.find(p=>p.id===el.dataset.id))},
+  outcome:el=>{const c=camp();const p=c.plans.find(x=>x.id===dlg.dataset.plan);dlg.close();checkinDetails(c,p,el.dataset.o)},
+  skipCheckin:el=>{dlg.open&&dlg.close();toast('Okay — it stays under Saved hunts until you log it')},
+  step:el=>{const n=el.dataset.n,h=$('#h_'+n),o=$('#o_'+n);const v=Math.max(0,Math.min(99,(+h.value||0)+(+el.dataset.d)));h.value=v;o.textContent=v},
+  close:()=>dlg.close(),
+  wl:el=>{UI.wl=el.dataset.k;render()},
+  logRec:el=>el.dataset.k==='harvest'?killDialog(camp(),null,el.dataset.id):recordDialog(camp(),el.dataset.k,el.dataset.id),
+  roseDir:el=>{document.querySelectorAll('.wedge.sel').forEach(w=>w.classList.remove('sel'));el.classList.add('sel');const L=['Avoid','Poor','Good','Best'];const v=+el.dataset.v;
+    const o=$('#roseOut');o.innerHTML=`${el.dataset.d} wind → <b style="color:var(--${v>=2?'ok':v===1?'warn':'bad'})">${L[v]}</b>`;o.classList.remove('bump');void o.offsetWidth;o.classList.add('bump')},
+  fame:el=>{UI.fame=el.dataset.k;render()},
+  editFamily:el=>{const c=camp();familyDialog(c,el.dataset.id?c.families.find(f=>f.id===el.dataset.id):null)},
+  delFamily:el=>{const c=camp(),f=c.families.find(x=>x.id===el.dataset.id);dlg.close();confirmDialog(`Delete the ${f.name} family?`,'Members stay in the camp; they just won\'t have a family set.','Delete',()=>{c.families=c.families.filter(x=>x!==f);c.members.forEach(m=>{if(m.familyId===f.id)m.familyId=''})})},
+  drawFam:el=>{const c=camp(),D=UI.draw;const ms=c.members.filter(m=>(m.familyId||'')===el.dataset.id).map(m=>m.name);if(ms.every(n=>D.people.includes(n)))D.people=D.people.filter(n=>!ms.includes(n));else ms.forEach(n=>{if(!D.people.includes(n))D.people.push(n)});render()},
+  editWanted:el=>{const c=camp();wantedDialog(c,el.dataset.id?c.wanted.find(w=>w.id===el.dataset.id):null)},
+  delWanted:el=>{const c=camp(),w=c.wanted.find(x=>x.id===el.dataset.id);dlg.close();confirmDialog(`Take down “${w.name}”?`,'The poster and its sightings are removed.','Take down',()=>{c.wanted=c.wanted.filter(x=>x!==w);c.deleted.push(w.id);location.hash='wanted'})},
+  addSighting:el=>{const c=camp();sightingDialog(c,c.wanted.find(w=>w.id===el.dataset.id))},
+  wantedKill:el=>{const c=camp();UI.prefWanted=el.dataset.id;const w=c.wanted.find(x=>x.id===el.dataset.id);killDialog(c,null,(wSightings(c,w)[0]||{}).standId||'')},
+  importMap:()=>importDialog(camp()),
+  sat:el=>{UI.sat=el.dataset.k==='1';render()},
+  editStandGo:(el,e)=>{e.preventDefault();location.hash='stand-'+el.dataset.id;setTimeout(()=>standDialog(camp(),standById(camp(),el.dataset.id)),250)},
+  tacImport:()=>{if(!camp().cameras.length)return cameraDialog(camp());tacDialog(camp())},
+  tacAll:el=>{TAC.items.forEach(it=>it.species=el.dataset.t);dlg.close();tacTag(camp())},
+  editCam:el=>{const c=camp();cameraDialog(c,el.dataset.id?c.cameras.find(k=>k.id===el.dataset.id):null)},
+  delCam:el=>{const c=camp(),k=c.cameras.find(x=>x.id===el.dataset.id);dlg.close();confirmDialog(`Remove ${k.name}?`,'Its photos and detections stay in the records.','Remove',()=>{c.cameras=c.cameras.filter(x=>x!==k);c.stands.forEach(s=>{if(s.cameraId===k.id)s.cameraId=null})})},
+  tacUseCamp:()=>{STORE.tacCamp=camp().id;applyTacSync();save();render();toast('Tactacam photos now show in this camp')},
+  tacPhoto:el=>{const c=camp();tacPhotoDialog(c,c.records.find(r=>r.id===el.dataset.id))},
+  tacTagOne:el=>{tacSetTag(el.dataset.id,el.dataset.t);const c=camp();dlg.close();render();const next=c.records.find(r=>r.src==='tactacam'&&r.species==='Untagged'&&r.thumb);toast('Tagged '+el.dataset.t);if(next)setTimeout(()=>tacPhotoDialog(c,next),250)},
+  mlStyle:el=>{UI.mapStyle=el.dataset.k;document.querySelectorAll('.lmseg button').forEach(b=>b.setAttribute('aria-pressed',b===el));const n=$('#tilenote');if(n)n.hidden=!(UI.tilesBlocked&&el.dataset.k!=='plain');lmRebuild()},
+  mlFit:()=>{const b=LM&&lmBounds(camp(),.08);if(b)LM.map.fitBounds(b,{padding:36,duration:RM()?0:800})},
+  mlLocate:()=>{if(!navigator.geolocation)return toast('Location isn\'t available on this device');
+    navigator.geolocation.getCurrentPosition(p=>{if(!LM)return;const ll=[p.coords.longitude,p.coords.latitude];if(LM.me)LM.me.remove();const el=document.createElement('div');el.className='mme';
+      LM.me=new maplibregl.Marker({element:el}).setLngLat(ll).addTo(LM.map);LM.map.flyTo({center:ll,zoom:Math.max(LM.map.getZoom(),16),duration:RM()?0:900})},
+      ()=>toast('Couldn\'t get your location here — it works on your own BuckBase site with location allowed'),{enableHighAccuracy:true,timeout:10000})},
+  mlLayers:el=>{const p=$('#lmlayers');p.hidden=!p.hidden;el.setAttribute('aria-expanded',String(!p.hidden))},
+  mlLayer:el=>{UI.layers[el.dataset.k]=el.checked;lmApplyLayers()},
+  mlCreeks:()=>findCreeks(camp()),
+  mlTrace:el=>{UI.setCamp=false;UI.trace={kind:el.dataset.k,pts:[]};lmTraceBar();$('.lmwrap')?.scrollIntoView({behavior:RM()?'auto':'smooth',block:'center'});toast('Tap the map along the '+(el.dataset.k==='creek'?'creek':'trail'))},
+  mlSetCamp:()=>{UI.trace=null;UI.setCamp=true;lmTraceBar();$('.lmwrap')?.scrollIntoView({behavior:RM()?'auto':'smooth',block:'center'})},
+  mlUndo:()=>{UI.trace&&UI.trace.pts.pop();lmRefresh(camp());lmTraceBar()},
+  mlCancel:()=>{UI.trace=null;UI.setCamp=false;lmRefresh(camp());lmTraceBar()},
+  mlDone:()=>{const c=camp(),T=UI.trace;if(!T||T.pts.length<2)return;
+    openDialog(T.kind==='creek'?'Name this creek':'Name this trail',`${fld('name','Name',T.kind==='creek'?'Creek':'Trail','text','required maxlength="50"')}${sel('kind','Type',[['creek','Creek / water'],['trail','Trail'],['road','Road']],T.kind)}`,
+      {submit:'Save line',onSubmit:v=>{c.geo.lines=c.geo.lines||[];c.geo.lines.push({name:v.name.trim()||'Line',kind:v.kind,pts:T.pts,src:'drawn'});UI.trace=null;const ok=recomputeCrossings(c);toast(ok&&v.kind==='creek'?'Saved — crossing flags updated':'Line saved')}})},
+  mlLineKind:el=>{const c=camp(),i=+el.dataset.i,l=c.geo.lines[i];if(!l)return;
+    if(el.dataset.k==='remove'){c.geo.lines.splice(i,1)}else l.kind=el.dataset.k;
+    const ok=recomputeCrossings(c);save();document.querySelectorAll('.maplibregl-popup').forEach(p=>p.remove());render();
+    toast(el.dataset.k==='remove'?'Line removed':`Marked as ${el.dataset.k==='creek'?'creek':el.dataset.k}${ok?' — crossing flags updated':''}`)},
+  homeAll:()=>{UI.homeAll=!UI.homeAll;render()},
+  ssort:el=>{UI.ssort=el.dataset.k;render()},
+  calYr:el=>{const c=camp();UI.calYear=(UI.calYear||seasonYearOf(ymdOf(now(),c.tz)))+(+el.dataset.d);render()},
+  day:el=>dayDialog(camp(),el.dataset.y),
+  addEvent:el=>{dlg.open&&dlg.close();eventDialog(camp(),null,el.dataset.k,el.dataset.y)},
+  editEvent:el=>{const c=camp();eventDialog(c,c.events.find(e=>e.id===el.dataset.id))},
+  delEvent:el=>{const c=camp(),e=c.events.find(x=>x.id===el.dataset.id);dlg.close();confirmDialog(`Delete "${e.name}"?`,'It will be removed from the calendar.','Delete',()=>{c.events=c.events.filter(x=>x!==e);c.deleted.push(e.id);c.projects.forEach(p=>{if(p.weekend===e.id)p.weekend=''})})},
+  okEvent:el=>{const c=camp(),e=c.events.find(x=>x.id===el.dataset.id);e.status='Expected';e.edited=true;save();render();toast('On the schedule')},
+  drawFor:el=>{dlg.close();const c=camp();drawState(c);Object.assign(UI.draw,{ymd:el.dataset.y,phase:'setup'});location.hash='draw'},
+  vote:el=>{const c=camp(),p=c.projects.find(x=>x.id===el.dataset.id);const i=p.votes.indexOf(c.me);if(i>=0)p.votes.splice(i,1);else p.votes.push(c.me);p.edited=true;save();render()},
+  pnext:el=>{const c=camp(),p=c.projects.find(x=>x.id===el.dataset.id);p.status=PST[Math.min(3,PST.indexOf(p.status)+1)];if(p.status==='In progress'&&!p.assignee)p.assignee=c.me;p.edited=true;save();render();toast(p.status==='Done'?'Nice work':'Moved to '+p.status);if(p.status==='Done')burst()},
+  editProj:el=>{const c=camp();projectDialog(c,el.dataset.id?c.projects.find(x=>x.id===el.dataset.id):null)},
+  delProj:el=>{const c=camp(),p=c.projects.find(x=>x.id===el.dataset.id);dlg.close();confirmDialog('Delete this project?',p.title,'Delete',()=>{c.projects=c.projects.filter(x=>x!==p);c.deleted.push(p.id)})},
+  pf:el=>{UI.pf=el.dataset.k;render()},
+  addKill:()=>killDialog(camp(),null,''),
+  kill:el=>{const c=camp();killDetail(c,c.records.find(r=>r.id===el.dataset.id))},
+  editKill:el=>{const c=camp();dlg.close();killDialog(c,c.records.find(r=>r.id===el.dataset.id))},
+  delKill:el=>{const c=camp(),r=c.records.find(x=>x.id===el.dataset.id);dlg.close();confirmDialog('Delete this kill?','The record and its photos are removed. This can\'t be undone.','Delete',()=>{(r.harvest.photos||[]).forEach(id=>PhotoDB.del(id));c.records=c.records.filter(x=>x!==r)})},
+  ks:el=>{UI.ks=el.dataset.k;render()},
+  ksp:el=>{UI.ksp=el.dataset.k;render()},
+  drawSes:el=>{UI.draw.ses=el.dataset.s;render()},
+  drawWho:el=>{const D=UI.draw;if(el.checked){if(!D.people.includes(el.value))D.people.push(el.value)}else D.people=D.people.filter(n=>n!==el.value);render()},
+  addGuest:()=>{const n=$('#guest').value.trim();if(!n)return;const D=UI.draw;D.guests.push(n);D.people.push(n);render()},
+  drawMethod:el=>{UI.draw.method=el.dataset.k;render()},
+  pullChips:()=>{const D=UI.draw;const nums=cryptoShuffle(D.people.map((_,i)=>i+1));const ppl=cryptoShuffle(D.people);
+    D.order=ppl.map((n,i)=>({name:n,chip:nums[i]})).sort((a,b)=>a.chip-b.chip);D.display=ppl;D.phase='picking';D.turn=0;D.picks={};D.justDrew=true;render();
+    setTimeout(()=>{document.querySelectorAll('#bag .pchip').forEach((ch,i)=>{ch.style.setProperty('--d',(i*450)+'ms');ch.classList.add('flip')});D.justDrew=false},1000)},
+  useChips:()=>{const D=UI.draw;const vals=[...document.querySelectorAll('.chipin')].map(i=>({name:i.dataset.n,chip:+i.value}));
+    if(vals.some(v=>!v.chip))return toast('Enter a chip number for everyone');if(new Set(vals.map(v=>v.chip)).size!==vals.length)return toast('Two people have the same number');
+    D.order=vals.sort((a,b)=>a.chip-b.chip);D.phase='picking';D.turn=0;D.picks={};D.justDrew=false;render()},
+  drawTake:el=>{const c=camp(),D=UI.draw,who=D.order[D.turn].name;D.picks[who]=el.dataset.id;
+    c.reservations=c.reservations.filter(r=>!(r.ymd===D.ymd&&r.session===D.ses&&r.by===who));c.reservations.push({standId:el.dataset.id,ymd:D.ymd,session:D.ses,by:who,src:'user',draw:true});
+    toast(`${who}: ${standById(c,el.dataset.id).name}`);D.turn++;UI.drawAll=false;if(D.turn>=D.order.length)finishDraw(c);save();render()},
+  drawPass:()=>{const c=camp(),D=UI.draw;D.picks[D.order[D.turn].name]=null;D.turn++;if(D.turn>=D.order.length)finishDraw(c);save();render()},
+  drawAll:()=>{UI.drawAll=true;render()},
+  drawReset:()=>{UI.draw=null;render()},
+  editStand:el=>standDialog(camp(),el.dataset.id?standById(camp(),el.dataset.id):null),
+  delStand:el=>{const c=camp(),s=standById(c,el.dataset.id);dlg.close();confirmDialog(`Delete ${s.name}?`,'Its feeder, camera and plot are unassigned. Journal history stays. This can\'t be undone.','Delete stand',()=>{
+    c.stands=c.stands.filter(x=>x.id!==s.id);[c.feeders,c.cameras,c.plots].forEach(a=>a.forEach(x=>{if(x.standId===s.id)x.standId=null}));c.shortlist=c.shortlist.filter(x=>x!==s.id);location.hash='stands';toast('Stand deleted')})},
+  editFeeder:el=>{const c=camp();feederDialog(c,el.dataset.id?c.feeders.find(f=>f.id===el.dataset.id):null,el.dataset.stand)},
+  refill:el=>{const c=camp(),f=c.feeders.find(x=>x.id===el.dataset.id),k=feederCalc(f);
+    openDialog('Record refill',`${fld('added','Pounds added',Math.round(k.toFill),'number','min="0" step="any" required')}<p class="hint">Estimated ${Math.round(k.rem)} lb in it now · ${k.bags} bag${k.bags===1?'':'s'} of ${f.bagLb} lb fills it.</p>`,
+      {submit:'Save refill',onSubmit:v=>{f.fillLb=Math.min(f.capacity,k.rem+(+v.added||0));f.fillT=now();f.src=f.src;toast('Refill recorded')}})},
+  reportX:()=>{const c=camp();openDialog('Crossing report',`<label>What did you see?</label>
+    ${[['Reported passable','Passable'],['Elevated risk','Risky — water up or fast'],['Reported impassable','Impassable'],['Unknown','Couldn\'t tell']].map(([v,l],i)=>`<label class="check"><input type="radio" name="status" value="${v}" ${i===0?'checked':''}>${l}</label>`).join('')}
+    ${fld('notes','Water level / notes','','text','placeholder="e.g. at the second marker"')}`,{submit:'Save report',onSubmit:v=>{c.crossings.unshift({t:now(),status:v.status,by:c.me,notes:v.notes,src:'user'});toast('Crossing report saved')}})},
+  addDet:()=>{const c=camp();openDialog('Add camera detection',`${sel('cam','Camera',c.cameras.map(k=>[k.id,k.name]),c.cameras[0]?.id)}
+    ${fld('when','Photo date & time','','datetime-local','required')}${sel('species','Species',['Deer','Hog','Turkey','Raccoon','Coyote','Other'],'Deer')}${sel('sex','Deer',['Doe','Buck','Unknown'],'Doe')}${fld('count','Count',1,'number','min="1"')}${fld('buck','Individual buck name (optional)')}`,
+    {submit:'Save',onSubmit:v=>{if(!v.cam)throw Error('Add a camera first.');const[d,tm]=(v.when||'').split('T');if(!d)throw Error('Enter the photo time.');const k=c.cameras.find(x=>x.id===v.cam);
+      c.records.unshift({id:newId('r'),kind:'camera',cameraId:k.id,standId:k.standId,t:atLocal(d,tm,c.tz),species:v.species,count:+v.count||1,sex:v.species==='Deer'?v.sex:null,buckId:v.buck?('U-'+v.buck.toLowerCase().replace(/\W+/g,'-')):undefined,buckName:v.buck||undefined,src:'user'});c.records.sort((a,b)=>b.t-a.t);toast('Detection saved')}})},
+  importCsv:()=>{const c=camp();openDialog('Paste camera CSV',`<label for="i_csv">One detection per line</label><textarea id="i_csv" name="csv" rows="7" placeholder="2026-11-28 06:42, CAM-01 Waterfall, Deer, 1, Buck"></textarea>`,{submit:'Import',onSubmit:v=>{
+    let ok=0,bad=[];v.csv.split(/\r?\n/).map(l=>l.trim()).filter(Boolean).forEach((l,i)=>{const p=l.split(',').map(x=>x.trim());const m=p[0]&&p[0].match(/^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}:\d{2})/);const k=c.cameras.find(x=>x.name.toLowerCase()===(p[1]||'').toLowerCase());
+      if(!m||!k){bad.push(i+1);return}c.records.push({id:newId('r'),kind:'camera',cameraId:k.id,standId:k.standId,t:atLocal(m[1],m[2].padStart(5,'0'),c.tz),species:p[2]||'Deer',count:+p[3]||1,sex:p[4]||null,src:'user'});ok++});
+    c.records.sort((a,b)=>b.t-a.t);if(!ok)throw Error('No lines matched. Check the date format and camera names.'+(bad.length?' Bad lines: '+bad.join(', '):''));toast(`Imported ${ok}${bad.length?`, skipped ${bad.length}`:''}`)}})},
+  jf:el=>{UI.jf=el.dataset.k;render()},
+  tier:el=>{UI.tier=el.dataset.t;render()},
+  layer:el=>{UI.layers[el.dataset.k]=el.checked;render()},
+  theme:el=>{STORE.prefs.theme=el.dataset.t;applyTheme();save();render()},
+  editCamp:()=>{const c=camp();const STD=['Buck','Doe','Hog','Bear','Turkey','Duck','Squirrel','Rabbit','Coyote'];openDialog('Camp settings',`${fld('name','Name',c.name,'text','required')}${fld('place','Location',c.place)}<label>Game you hunt here</label><div class="chips">${['Buck','Doe','Hog','Bear','Turkey','Duck','Squirrel','Rabbit','Coyote'].map(k=>`<label><input type="checkbox" name="sp" data-multi value="${k}" ${(c.species||[]).includes(k)?'checked':''}>${k}</label>`).join('')}</div>${fld('spx','Anything else? (comma separated)',(c.species||[]).filter(x=>!STD.includes(x)).join(', '))}${fld('rules','Camp rules',c.rules)}
+    <div class="f2"><div>${fld('lat','Daylight latitude',c.lat)}</div><div>${fld('lon','Daylight longitude',c.lon)}</div></div>`,{onSubmit:v=>{const lat=+v.lat,lon=+v.lon;if(isNaN(lat)||isNaN(lon))throw Error('Check the coordinates.');const sp=[...(v['sp[]']||[]),...(v.spx||'').split(',').map(x=>x.trim()).filter(Boolean)];if(!sp.length)throw Error('Pick at least one animal.');Object.assign(c,{name:v.name,place:v.place,rules:v.rules,lat,lon,species:sp})}})},
+  copyJson:async()=>{try{await navigator.clipboard.writeText(JSON.stringify(STORE,null,1));toast('Copied to clipboard')}catch(e){toast('Copy was blocked by the browser')}},
+  resetDemo:()=>confirmDialog('Reset the demo camp?','Everything you entered in The Bluffs is removed and fresh demo data is generated. Your own camps are untouched.','Reset demo',()=>{const i=STORE.camps.findIndex(c=>c.demo);STORE.camps[i]=buildDemoCamp();toast('Demo reset')}),
+};
+document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(!el)return;const a=A[el.dataset.act];if(!a)return;
+  if(el.tagName==='SELECT'||(el.tagName==='INPUT'&&el.type!=='checkbox'))return;
+  if(el.tagName==='INPUT'||el.tagName==='A'){a(el,e);return} // checkboxes and links keep their default behaviour
+  e.preventDefault();a(el,e)});
+document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('svg [data-act]')){e.preventDefault();A[e.target.dataset.act](e.target,e)}});
+document.addEventListener('submit',e=>{if(e.target.id!=='joinform')return;e.preventDefault();const f=findInvite(location.hash.slice(6));const n=$('#jn').value.trim();if(!f||!n)return;
+  const {c,inv}=f;if(inviteState(inv)!=='Active')return render();
+  if(!c.members.some(m=>m.name.toLowerCase()===n.toLowerCase()))c.members.push({id:newId('m'),name:n,role:inv.role,familyId:inv.familyId||'',since:ymdOf(now(),c.tz),src:'user',via:inv.code});
+  inv.uses++;STORE.signedIn=true;STORE.campId=c.id;save();location.hash='history';setTimeout(()=>{burst();toast(`Welcome to ${c.name}, ${n}`)},300)});
+document.addEventListener('change',e=>{const el=e.target;
+  if(el.dataset.act==='mlLineSel'){const c=camp(),l=c.geo.lines[+el.dataset.i];if(l){l.kind=el.value;const ok=recomputeCrossings(c);save();lmRefresh(c);el.closest('.li').querySelector('.lsw').className='lsw '+el.value;toast(`${l.name}: ${el.value==='creek'?'creek':el.value}${ok?' — crossing flags updated':''}`)}return}
+  if(el.dataset.act==='tacWanted'){tacSetTag(el.dataset.id,null,el.value);render();toast(el.value?'Linked to the Wanted poster':'Unlinked');return}
+  if(el.dataset.tac!=null&&TAC){const it=TAC.items[+el.dataset.tac];it[el.dataset.k]=el.type==='number'?+el.value:el.value;return}
+  if(el.dataset.impKind!=null&&IMP){const p=IMP.g.points[+el.dataset.impKind];p.kind=el.value;p.match=el.value==='stand'?(matchStand(camp(),p.name)?.id||'new'):'';const y=dlg.querySelector('.db').scrollTop;dlg.close();importPreview(camp());dlg.querySelector('.db')&&(dlg.scrollTop=y);return}
+  if(el.dataset.impMatch!=null&&IMP){IMP.g.points[+el.dataset.impMatch].match=el.value;return}
+  if(el.dataset.impLine!=null&&IMP){IMP.g.lines[+el.dataset.impLine].kind=el.value;return}if(el.dataset.act==='pickDay'){UI.pickYmd=el.value;render()}
+  else if(el.dataset.act==='drawDay'){UI.draw.ymd=el.value;render()}
+  else if(el.dataset.act==='wantedPhotos'){const c=camp(),w=c.wanted.find(x=>x.id===el.dataset.id);const files=[...el.files];const ids=files.map(()=>newId('ph'));w.photos=[...(w.photos||[]),...ids];w.edited=true;save();toast('Saving photos…');storePhotos(files,ids)}
+  else if(el.dataset.act==='killPhotos'){const c=camp(),r=c.records.find(x=>x.id===el.dataset.id);const files=[...el.files];const ids=files.map(()=>newId('ph'));r.harvest.photos=[...(r.harvest.photos||[]),...ids];save();toast('Saving photos…');storePhotos(files,ids).then(()=>killDetail(c,r))}
+  else if(el.dataset.act==='wxIn'){UI.wx[el.dataset.k]=el.value;render();const n=document.getElementById(el.id);n&&n.focus()}});
+document.addEventListener('input',e=>{const el=e.target;const q=(el.value||'').toLowerCase().trim();
+  if(el.dataset.act==='sq'){UI.q=el.value;document.querySelectorAll('#standlist .scard').forEach(a=>{a.hidden=!a.dataset.name.includes(q)})}
+  if(el.dataset.act==='hq'){document.querySelectorAll('#hqlist a').forEach(a=>{a.hidden=q?!a.dataset.name.includes(q):(a.dataset.more&&!UI.homeAll)});const m=$('#hqmore');if(m)m.hidden=!!q}});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='hq'){const a=[...document.querySelectorAll('#hqlist a')].find(x=>!x.hidden);if(a)location.hash=a.getAttribute('href').slice(1)}});
+
+/* ============ ROUTER ============ */
+const VIEWS={fame:vFame,families:vFamilies,wanted:vWanted,history:vHistory,calendar:vCalendar,projects:vProjects,kills:vKills,draw:vDraw,home:vHome,pick:vPick,plans:vPlans,wildlife:vWildlife,stands:vStands,map:vMap,creek:vCreek,cameras:vCameras,journal:vJournal,manage:vManage,feeders:vFeeders,sources:vSources,more:vMore};
+let lastRoute='';
+function render(){
+  const h=location.hash.slice(1)||'';const app=$('#app');
+  let html;
+  if(h.startsWith('join-')){html=vJoin(h.slice(5))}
+  else if(!STORE.signedIn){html=vLogin()}
+  else if(h==='camps'||!camp()){html=vCamps()}
+  else if(h.startsWith('stand-')){html=vStand(h.slice(6))}
+  else if(h.startsWith('wanted-')){html=vWantedOne(h.slice(7))}
+  else html=(VIEWS[h]||vHome)();
+  const y=window.scrollY;app.innerHTML=html;afterRender();
+  if(h!==lastRoute){window.scrollTo(0,0);const m=$('#main');m&&m.focus({preventScroll:true});lastRoute=h}else window.scrollTo(0,y);
+  document.title=STORE.signedIn&&camp()?`BuckBase · ${camp().name}`:'BuckBase';
+}
+function afterRender(){
+  hydratePhotos();motionAfterRender();
+  if($('#livemap'))initLiveMap(camp());else if(LM){try{LM.map.remove()}catch(e){}LM=null}
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  document.querySelectorAll('[data-count]').forEach(el=>{const to=+el.dataset.count;if(!(to>0))return;const t0=performance.now(),d=700;
+    const step=t=>{const k=Math.min(1,(t-t0)/d);el.textContent=Math.round(to*(1-Math.pow(1-k,3)));if(k<1)requestAnimationFrame(step)};el.textContent='0';requestAnimationFrame(step)});
+}
+window.addEventListener('hashchange',render);
+applyTheme();render();loadTacSync();
+}
