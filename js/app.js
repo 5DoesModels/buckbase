@@ -127,6 +127,17 @@ function visitsOf(recs,gap=15*MIN){const by={};for(const r of recs)(by[r.cameraI
   for(const list of Object.values(by)){list.sort((a,b)=>a.t-b.t);let v=null;
     for(const r of list){if(!v||r.t-v.t1>gap){v={cameraId:r.cameraId,standId:r.standId,t0:r.t,t1:r.t,n:0,photos:0,recs:[]};out.push(v)}v.t1=r.t;v.photos++;v.n=Math.max(v.n,r.count||1);v.recs.push(r)}}
   return out}
+/* Heat grid: rows = stands (or cameras not tied to a stand), columns = 2-hour blocks, cell = deer visits. */
+function standTimeGrid(c,V,title){
+  const rows={};for(const v of V){const st=standById(c,v.standId);const cam=c.cameras.find(k=>k.id===v.cameraId);const key=st?st.id:'c:'+v.cameraId;
+    const R=rows[key]||(rows[key]={name:st?st.name:(cam?cam.name:'Camera'),b:Array(12).fill(0),n:0});const h=(v.recs[0].hr??localHour(v.t0,c.tz))%24;R.b[Math.floor(h/2)]++;R.n++}
+  const list=Object.values(rows).sort((a,b)=>b.n-a.n).slice(0,30);if(!list.length)return '';const mx=Math.max(1,...list.flatMap(r=>r.b));
+  let lh=null;if(c.lat!=null)try{const dl=daylight(ymdOf(now(),c.tz),c.lat,c.lon);lh=[localHour(dl.legalStart,c.tz),localHour(dl.legalEnd,c.tz)]}catch(e){}
+  const lab=['12a','2a','4a','6a','8a','10a','12p','2p','4p','6p','8p','10p'];
+  return `<section class="sec"><div class="sech"><h2>${esc(title)}</h2></div>
+   <div class="tgrid" role="table" aria-label="${esc(title)}"><div class="tg-h" role="row"><span></span>${lab.map((l,i)=>`<span class="${lh&&(i*2+1<lh[0]||i*2>lh[1])?'dark':''}">${l}</span>`).join('')}<span>All</span></div>
+   ${list.map(r=>`<div class="tg-r" role="row"><b>${esc(r.name)}</b>${r.b.map((v,i)=>`<i style="--a:${v?(.18+.82*v/mx).toFixed(2):0}" title="${esc(r.name)} ${lab[i]}–${lab[(i+1)%12]}: ${v} visit${v===1?'':'s'}">${v||''}</i>`).join('')}<span>${r.n}</span></div>`).join('')}</div>
+   <p class="sm mut" style="margin-top:6px">Each square is deer visits in that 2-hour block. Grey hours are outside legal shooting light. Darker = more.</p></section>`}
 /* ============ STAND PICKER ============ */
 /* Hot / cold streaks and other heads-ups for one stand, from camera photos and the kill log. */
 function heatMap(c){const T=now();const k=c._heatK;if(c._heat&&k===c.records.length+'|'+Math.floor(T/HOUR))return c._heat;
@@ -261,6 +272,7 @@ function vStats(){
    <div class="seg" role="group" aria-label="Time range" style="margin-top:8px">${[[7,'7 days'],[30,'30 days'],[0,'All']].map(([d,l])=>`<button data-act="statD" data-d="${d}" aria-pressed="${days===d}">${l}</button>`).join('')}</div>
    ${unassigned.length?`<div class="notice" style="margin-top:12px">${SI.unk} <div><b>${unassigned.length} camera${unassigned.length>1?'s aren’t':' isn’t'} tied to a stand yet</b>, so ${unassigned.length>1?'they show':'it shows'} by camera name. <button class="linkbtn" data-act="camMatch">Match cameras to stands</button>.</div></div>`:''}
    ${kind==='Buck'||kind==='Doe'?`<p class="sm mut" style="margin-top:10px">Bucks and does come from your tags and the AI's buck/doe guesses. Night photos are less certain.</p>`:''}
+   ${standTimeGrid(c,visitsOf(c.records.filter(r=>r.kind==='camera'&&(!days||r.t>=now()-days*DAY)&&statHit(r,kind))),`When ${kl.toLowerCase()} show up · ${days?'last '+days+' days':'all photos'}`)}
    <section class="sec"><div class="sech"><h2>${esc(kl)} by stand · ${days?'last '+days+' days':'all photos'}</h2></div>
    ${G.length?`<div class="list">${G.map((g,i)=>`<div class="srow ${open===g.key?'open':''}"><button class="li sbtn" data-act="statOpen" data-k="${esc(g.key)}" aria-expanded="${open===g.key}">
       <span class="rank">${i+1}</span><div class="grow"><b>${esc(g.name)}</b>${!g.stand?' <span class="sm mut">(camera)</span>':''}
@@ -278,18 +290,20 @@ function vWildlife(){
   if(tab==='observed'){
     const obs=c.records.filter(r=>(r.kind==='camera'||r.kind==='sit'&&r.deer>0||r.kind==='sighting')&&r.t>t-7*DAY);
     const deerDet=obs.filter(r=>r.kind==='camera'&&r.species==='Deer');
-    const byStand={};for(const r of obs.filter(r=>r.species==='Deer'||r.kind!=='camera'))byStand[r.standId]=(byStand[r.standId]||0)+1;
+    const dVis=visitsOf(deerDet);const byStand={};for(const v of dVis){const k=v.standId||('cam:'+v.cameraId);byStand[k]=(byStand[k]||0)+1}for(const r of obs.filter(r=>r.kind!=='camera'))byStand[r.standId]=(byStand[r.standId]||0)+1;
     const topS=Object.entries(byStand).sort((a,b)=>b[1]-a[1]).slice(0,6);const mx=Math.max(1,...topS.map(x=>x[1]));
     body=`<p class="mut">Where deer were photographed or seen in the last 7 days. An old photo is not a current location.</p>
-    <div class="grid2" style="margin-top:14px"><div class="card"><div class="num n2">${deerDet.length}</div><div class="mut">deer camera detections</div><div class="sm mut">${deerDet.filter(r=>r.sex==='Buck').length} bucks · detections, not unique deer</div></div>
+    <div class="grid2" style="margin-top:14px"><div class="card"><div class="num n2">${dVis.length}</div><div class="mut">deer visits on camera</div><div class="sm mut">${deerDet.length} photos · ${dVis.filter(v=>v.recs.some(x=>(x.labels||[]).includes('Buck'))).length} with a buck · visits, not unique deer</div></div>
      <div class="card"><div class="num n2">${obs.filter(r=>r.kind==='sit').reduce((a,r)=>a+r.deer,0)}</div><div class="mut">deer seen from stands</div><div class="sm mut">over ${c.records.filter(r=>r.kind==='sit'&&r.t>t-7*DAY).length} logged sits</div></div></div>
-    <section class="sec"><div class="sech"><h2>By stand · 7 days</h2></div><div class="bars">${topS.map(([id,n])=>`<div class="bar"><a href="#stand-${esc(id)}">${esc(standById(c,id)?.name||id)}</a><div class="tr"><i style="width:${100*n/mx}%"></i></div><span class="v">${n}</span></div>`).join('')||'<div class="empty">Nothing recorded.</div>'}</div>
-     <p class="sm mut" style="margin-top:8px">Raw counts favour stands with cameras and stands hunted more often.</p></section>
+    <section class="sec"><div class="sech"><h2>By stand · 7 days</h2></div><div class="bars">${topS.map(([id,n])=>`<div class="bar"><a href="${id.startsWith('cam:')?'#cameras':'#stand-'+esc(id)}">${esc(id.startsWith('cam:')?(c.cameras.find(k=>k.id===id.slice(4))?.name||'Camera')+' (camera)':standById(c,id)?.name||id)}</a><div class="tr"><i style="width:${100*n/mx}%"></i></div><span class="v">${n}</span></div>`).join('')||'<div class="empty">Nothing recorded.</div>'}</div>
+     <p class="sm mut" style="margin-top:8px">Deer visits (photos from one camera within 15 minutes count once) plus sightings from stands. Favours stands with cameras.</p></section>
     <section class="sec"><div class="sech"><h2>Latest</h2>${prov('demo')}</div><div class="list">${obs.slice(0,12).map(r=>activityRow(c,r)).join('')}</div></section>`;
   }else if(tab==='historical'){
-    const since=t-30*DAY;const det=c.records.filter(r=>r.kind==='camera'&&r.species==='Deer'&&r.t>=since);
-    const hours=Array(24).fill(0);det.forEach(r=>hours[localHour(r.t,c.tz)]++);const hm=Math.max(1,...hours);
-    const dl=daylight(ymdOf(t,c.tz),c.lat,c.lon);const lh=[localHour(dl.legalStart,c.tz),localHour(dl.legalEnd,c.tz)];
+    const since=t-30*DAY;const det0=c.records.filter(r=>r.kind==='camera'&&r.species==='Deer'&&r.t>=since);const VV=visitsOf(det0);const det=VV.map(v=>v.recs[0]);
+    const hours=Array(24).fill(0);det.forEach(r=>hours[(r.hr??localHour(r.t,c.tz))%24]++);
+    const cw={};for(const r of det){const d=dir8(r.wx);if(d)cw[d]=(cw[d]||0)+1}const cwm=Math.max(1,...Object.values(cw));
+    const wxDays={};for(const r of c.records.filter(r=>r.kind==='camera'&&r.t>=since)){const d=dir8(r.wx);if(d)wxDays[d]=(wxDays[d]||0)+1}const wxTot=Math.max(1,Object.values(wxDays).reduce((a,b)=>a+b,0));const hm=Math.max(1,...hours);
+    let lh=[-1,99];if(c.lat!=null){const dl=daylight(ymdOf(t,c.tz),c.lat,c.lon);lh=[localHour(dl.legalStart,c.tz),localHour(dl.legalEnd,c.tz)]}
     const sits=c.records.filter(r=>r.kind==='sit'&&r.t>=t-45*DAY);
     const per=c.stands.map(s=>{const m=sits.filter(r=>r.standId===s.id);return {s,n:m.length,d:sum(m.map(r=>r.deer)),dps:m.length?sum(m.map(r=>r.deer))/m.length:0}}).filter(x=>x.n).sort((a,b)=>b.dps-a.dps||b.n-a.n);
     const pm=Math.max(.1,...per.map(x=>x.dps));
@@ -297,15 +311,18 @@ function vWildlife(){
     const wk=wkD.map((v,i)=>v/Math.max(1,wkN[i]));const wm=Math.max(.1,...wk);
     const byW={};sits.forEach(r=>{const k=r.wx?.dir||'?';(byW[k]=byW[k]||[]).push(r.deer)});
     body=`<p class="mut">Where and when deer have appeared over time. Counts are corrected for effort where the data allows.</p>
-    <section class="sec"><div class="sech"><h2>Deer detections by hour · 30 days</h2>${prov('demo')}</div>
+    <section class="sec"><div class="sech"><h2>Deer visits by hour · 30 days</h2>${c.demo?prov('demo'):''}</div>
      <div class="hours" role="img" aria-label="Deer detections by hour of day">${hours.map((v,h)=>`<i class="${h>=lh[0]&&h<=lh[1]?'':'dl'}" style="height:${100*v/hm}%" title="${h}:00 — ${v}"></i>`).join('')}</div>
      <div class="hlab">${hours.map((_,h)=>`<span>${h%6===0?(h===0?'12a':h===12?'12p':h>12?h-12+'p':h+'a'):''}</span>`).join('')}</div>
      <div class="legend"><span><i style="background:var(--ink)"></i>Within legal hours</span><span><i style="background:var(--cu)"></i>Outside legal hours</span></div>
-     <p class="sm mut" style="margin-top:6px">${det.length} detections from ${c.cameras.length} cameras. Cameras record all night; hunters do not — so these are not directly comparable to stand sightings.</p></section>
+     <p class="sm mut" style="margin-top:6px">${det.length} deer visits (${det0.length} photos) from ${c.cameras.length} cameras. Cameras record all night; hunters do not — so these are not directly comparable to stand sightings.</p></section>
     <section class="sec"><div class="sech"><h2>Deer seen per sit · 45 days</h2>${prov('demo')}</div><div class="bars">${per.slice(0,12).map(x=>`<div class="bar"><a href="#stand-${esc(x.s.id)}">${esc(x.s.name)}</a><div class="tr"><i class="${x.n<3?'lo':''}" style="width:${100*x.dps/pm}%"></i></div><span class="v">${x.dps.toFixed(1)} <span class="mut sm">(${x.n} sit${x.n>1?'s':''})</span></span></div>`).join('')}</div>
      <div class="legend"><span><i style="background:var(--ink)"></i>3+ sits</span><span><i style="background:repeating-linear-gradient(90deg,var(--ink2) 0 3px,transparent 3px 6px)"></i>Under 3 sits — weak evidence</span></div></section>
-    <section class="sec"><div class="sech"><h2>Camera detections per day, by weekday</h2></div><div class="bars">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=>`<div class="bar"><span>${d}</span><div class="tr"><i style="width:${100*wk[i]/wm}%"></i></div><span class="v">${wk[i].toFixed(1)}</span></div>`).join('')}</div>
+    <section class="sec"><div class="sech"><h2>Deer visits per day, by weekday</h2></div><div class="bars">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=>`<div class="bar"><span>${d}</span><div class="tr"><i style="width:${100*wk[i]/wm}%"></i></div><span class="v">${wk[i].toFixed(1)}</span></div>`).join('')}</div>
      <p class="sm mut" style="margin-top:6px">Divided by how many of each weekday fell in the period.</p></section>
+    ${standTimeGrid(c,VV,'Deer at each stand, by time of day · 30 days')}
+    <section class="sec"><div class="sech"><h2>Deer on camera by wind · 30 days</h2></div><div class="bars">${DIRS.map(d=>{const n=cw[d]||0,share=(wxDays[d]||0)/wxTot;return `<div class="bar"><span>${d}</span><div class="tr"><i style="width:${100*n/cwm}%"></i></div><span class="v">${n} <span class="mut sm">${share?'· wind '+Math.round(share*100)+'% of the time':''}</span></span></div>`}).join('')}</div>
+     <p class="sm mut" style="margin-top:6px">Wind is what each camera recorded at the photo (where it blows from). A wind that blew more often will show more deer, so compare each bar with how often that wind blew.</p></section>
     <section class="sec"><div class="sech"><h2>Deer per sit by wind</h2>${prov('demo','Demo wind history')}</div><div class="bars">${DIRS.map(d=>{const a=byW[d]||[];return `<div class="bar"><span>${d} <span class="mut sm">(${a.length})</span></span><div class="tr"><i class="${a.length<3?'lo':''}" style="width:${a.length?100*avg(a)/Math.max(.1,...DIRS.map(k=>avg(byW[k]||[]))):0}%"></i></div><span class="v">${a.length?avg(a).toFixed(1):'—'}</span></div>`}).join('')}</div></section>`;
   }else{
     const pats=buckPatterns(c);

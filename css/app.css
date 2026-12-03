@@ -807,3 +807,10 @@ main.pagein{animation:pagein .3s ease-out both}
 .alert{padding:9px 12px;font-size:15px;gap:10px;border-width:1.5px}
 .alert .aic{font-size:19px}
 .alerts{gap:6px}
+/* stand × time-of-day grid */
+.tgrid{overflow-x:auto;margin-top:8px;padding-bottom:4px}
+.tg-h,.tg-r{display:grid;grid-template-columns:96px repeat(12,minmax(21px,1fr)) 30px;gap:2px;align-items:center;min-width:380px}
+.tg-h span{font-size:11px;color:var(--ink2);text-align:center}.tg-h span.dark{opacity:.5}
+.tg-r{margin-top:3px}.tg-r b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:sticky;left:0;background:var(--bg);padding-right:4px}
+.tg-r i{display:grid;place-items:center;height:28px;border-radius:5px;font-style:normal;font-size:11px;font-weight:700;color:#fff;background:color-mix(in srgb,var(--cu) calc(var(--a)*100%),var(--surf2))}
+.tg-r span{font-size:13px;font-weight:700;text-align:right}
