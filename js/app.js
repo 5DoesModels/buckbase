@@ -1289,7 +1289,23 @@ function applyTacSync(){
       buckName:human?.buck_name||null,buckId:wantedIdFor(c,human?.buck_name),
       thumb:p.thumb?'data/tactacam/'+p.thumb:null,tags:p.tags||[],wx:p.wx||{},src:'tactacam',revealPhoto:p.id,night,hr,
       ai:!tagged?ai:null,aiRaw:ai,deerAI,learned:lrn,check:check||(!!unsure),tagged,by:human?.by||null})}
+  tacContext(c);
   c.records.sort((a,b)=>b.t-a.t);
+}
+/* Photos from one camera minutes apart are almost always the same animals. If the AI wasn't sure about one
+   but the photos around it (same camera, within 10 minutes) are clearly one kind, use that. */
+const COMMON=new Set(['Deer','Hog','Raccoon','Squirrel','Coyote','Turkey','People','Nothing','Opossum','Armadillo','Rabbit','Bobcat','Bird']);
+function tacContext(c){
+  const by={};for(const r of c.records)if(r.src==='tactacam')(by[r.cameraId]||(by[r.cameraId]=[])).push(r);
+  for(const list of Object.values(by)){list.sort((a,b)=>a.t-b.t);
+    for(const r of list)if(!r.tagged&&r.ai&&!COMMON.has(r.species)&&r.species!=='Untagged'){r.check=true}
+    const sure=x=>!['Untagged','Unsure','Nothing'].includes(x.species)&&(x.tagged||!x.check);
+    let lo=0;for(let i=0;i<list.length;i++){const r=list[i];if(r.tagged||!(r.check||r.species==='Untagged'))continue;
+      while(list[lo].t<r.t-10*MIN)lo++;const near=[];for(let j=lo;j<list.length&&list[j].t<=r.t+10*MIN;j++)if(j!==i&&sure(list[j]))near.push(list[j]);
+      if(!near.length)continue;const w={};let tot=0;for(const x of near){const k=x.species;const wt=x.tagged?3:1;w[k]=(w[k]||0)+wt;tot+=wt}
+      const [top,v]=Object.entries(w).sort((a,b)=>b[1]-a[1])[0];if(v/tot<.75||(tot<2))continue;
+      r.burst={s:top,n:near.filter(x=>x.species===top).length,human:near.some(x=>x.tagged&&x.species===top)};
+      r.labels=[top];r.species=top;r.sex=null;r.check=false;r.learned=null}}
 }
 async function loadShared(){
   try{const r=await fetch('/api/tags',{cache:'no-store',credentials:'same-origin'});
@@ -1332,7 +1348,7 @@ function tacPhotoDialog(c,r){
    ${r.thumb?`<img class="tacbig" src="${esc(r.thumb)}" alt="Trail camera photo">`:'<div class="empty">Photo is older than the kept window — details only.</div>'}
    <p class="sm mut" style="margin-top:8px">${st?esc(st.name)+' · ':''}${r.wx&&r.wx.windDir?`wind ${esc(r.wx.windDir)} ${esc(Math.round(r.wx.wind||0))} mph · ${esc(r.wx.temp??'')}° · `:''}${r.wx&&r.wx.moon?esc(r.wx.moon):''}</p>
    ${r.tagged?`<p class="sm" style="margin-top:6px">${SI.ok} Tagged${r.by?` by ${esc(String(r.by).split('@')[0])}`:''}: <b>${esc(tacLabel(r))}</b></p>`:''}
-   ${!r.tagged&&a?`<div class="aiguess ${r.check?'chk':''}"><b>${r.learned?'Your camp says: '+esc(r.learned.s):'AI says: '+esc(aiLine)}</b><span class="sm">${r.learned?`AI wasn't sure; your camp tagged ${r.learned.n} of ${r.learned.of} like this${r.learned.cam?' at this camera':''} as ${esc(r.learned.s)}`:r.check?'Not sure — please check':'Confident ('+Math.round(((d&&d.conf)||a.c)*100)+'%)'}</span>${r.labels.length?`<button type="button" class="btn cu" data-act="tagOk">Looks right</button>`:''}</div>`:''}
+   ${!r.tagged&&a?`<div class="aiguess ${r.check?'chk':''}"><b>${r.burst?'Same visit: '+esc(r.burst.s):r.learned?'Your camp says: '+esc(r.learned.s):'AI says: '+esc(aiLine)}</b><span class="sm">${r.burst?`AI wasn't sure, but ${r.burst.n} photo${r.burst.n>1?'s':''} from this camera within 10 minutes ${r.burst.n>1?'are':'is'} ${esc(r.burst.s.toLowerCase())}${r.burst.human?' (tagged by your camp)':''}`:r.learned?`AI wasn't sure; your camp tagged ${r.learned.n} of ${r.learned.of} like this${r.learned.cam?' at this camera':''} as ${esc(r.learned.s)}`:r.check?'Not sure — please check':'Confident ('+Math.round(((d&&d.conf)||a.c)*100)+'%)'}</span>${r.labels.length?`<button type="button" class="btn cu" data-act="tagOk">Looks right</button>`:''}</div>`:''}
    <label>What's in it? <span class="mut sm">(pick all that apply)</span></label>
    <div class="chips tagchips">${TAG_CHOICES.map(k=>`<button type="button" class="btn ${T.labels.includes(k)?'on':''}" data-act="tagT" data-t="${k}" aria-pressed="${T.labels.includes(k)}">${k==='Nothing'?'Empty':k}</button>`).join('')}
     <button type="button" class="btn ${T.unsure?'on':''}" data-act="tagT" data-t="unsure" aria-pressed="${T.unsure}">Not sure</button></div>
@@ -1355,7 +1371,7 @@ function tacGallery(c){
   const all=c.records.filter(r=>r.src==='tactacam'&&r.thumb);const f=UI.tacF||'all';
   const cnt=k=>all.filter(r=>tacMatch(r,k)).length;
   const list=all.filter(r=>tacMatch(r,f));const shown=list.slice(0,UI.tacN||24);
-  const tile=r=>`<button class="ph tacph" data-act="tacPhoto" data-id="${esc(r.id)}"><img src="${esc(r.thumb)}" alt="${esc(tacLabel(r))}" loading="lazy">${r.tagged?`<span class="aib ok">✓</span>`:r.ai?`<span class="aib ${r.check?'chk':''}">${r.check?'Check':r.learned?'Camp':'AI'}</span>`:''}<span class="cnt">${esc(tacLabel(r))} · ${esc(fDay(r.t,c.tz))}</span></button>`;
+  const tile=r=>`<button class="ph tacph" data-act="tacPhoto" data-id="${esc(r.id)}"><img src="${esc(r.thumb)}" alt="${esc(tacLabel(r))}" loading="lazy">${r.tagged?`<span class="aib ok">✓</span>`:r.ai?`<span class="aib ${r.check?'chk':''}">${r.check?'Check':r.burst?'Visit':r.learned?'Camp':'AI'}</span>`:''}<span class="cnt">${esc(tacLabel(r))} · ${esc(fDay(r.t,c.tz))}</span></button>`;
   const stats=TACAI?`<p class="sm mut" style="margin-top:4px">${Object.keys(TACAI.photos).length.toLocaleString()} of ${all.length.toLocaleString()} photos tagged by AI${Object.keys(TACAI.photos).length<all.length?' — the rest are tagged over the next few runs':''}. Tap any photo to fix a tag.</p>`:'<p class="sm mut" style="margin-top:4px">AI tagging hasn\u2019t run yet. It runs twice a day.</p>';
   return `<section class="sec"><div class="sech"><h2>Camera photos</h2></div>${stats}
    <div class="chips tacchips" role="group" aria-label="Show">${TAC_FILTERS.map(([k,l])=>{const n=cnt(k);return n||k==='all'||k===f?`<button type="button" class="btn ${f===k?'on':''}" data-act="tacF" data-k="${k}" aria-pressed="${f===k}">${l} <small>${n.toLocaleString()}</small></button>`:''}).join('')}</div>
