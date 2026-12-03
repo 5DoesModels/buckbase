@@ -2,6 +2,9 @@
 	// BuckBase — static site served by Cloudflare Workers Static Assets.
 	"name": "buckbase",
 	"compatibility_date": "2026-12-02",
+	// Publish at https://buckbase.<your-subdomain>.workers.dev
+	"workers_dev": true,
+	"preview_urls": false,
 	"assets": {
 		"directory": "./",
 		"not_found_handling": "404-page",
