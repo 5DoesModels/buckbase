@@ -46,7 +46,7 @@ def main(argv=None) -> int:
     ap.add_argument("--raw", default="raw")
     ap.add_argument("--out", default="data/tactacam")
     ap.add_argument("--keep-days", type=int, default=120)
-    ap.add_argument("--size", type=int, default=960)
+    ap.add_argument("--size", type=int, default=512)
     a = ap.parse_args(argv)
     raw, out = Path(a.raw), Path(a.out)
     thumbs = out / "thumbs"
@@ -85,7 +85,7 @@ def main(argv=None) -> int:
                         with Image.open(src) as im:
                             im = ImageOps.exif_transpose(im).convert("RGB")
                             im.thumbnail((a.size, a.size))
-                            im.save(thumbs / name, "JPEG", quality=78, optimize=True)  # no EXIF → no GPS
+                            im.save(thumbs / name, "JPEG", quality=68, optimize=True, progressive=True)  # no EXIF → no GPS
                         made += 1
                     except OSError as e:
                         print(f"skip {src.name}: {e}", file=sys.stderr)

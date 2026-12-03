@@ -82,7 +82,7 @@ jobs:
 
       - name: Build BuckBase data (small thumbnails, no GPS)
         if: ${{ !cancelled() && steps.signin.outcome == 'success' }}
-        run: python tools/tactacam_build.py --raw raw --out data/tactacam --keep-days "${{ vars.TACTACAM_KEEP_DAYS || 120 }}"
+        run: python tools/tactacam_build.py --raw raw --out data/tactacam --keep-days "${{ vars.TACTACAM_KEEP_DAYS || 30 }}"
 
       - name: Commit
         if: ${{ !cancelled() && steps.signin.outcome == 'success' }}
