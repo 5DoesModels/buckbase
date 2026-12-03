@@ -121,19 +121,27 @@ function activityRow(c,r){
   return `<a class="li" href="#stand-${esc(r.standId)}"><div class="grow"><b>${esc(s?.name||'Unknown stand')}</b> <span class="mut sm">· ${esc(fAgo(r.t))}</span><div class="sm">${esc(what)}${r.buckName?' · '+esc(r.buckName):''}</div></div>${srcChip(r)}</a>`;
 }
 
+/* A "visit" = photos from one camera with no more than 15 minutes between them. The same deer standing at a
+   feeder for 10 minutes is one visit, not 20 photos. Animals in a visit = the most seen in any one photo. */
+function visitsOf(recs,gap=15*MIN){const by={};for(const r of recs)(by[r.cameraId]||(by[r.cameraId]=[])).push(r);const out=[];
+  for(const list of Object.values(by)){list.sort((a,b)=>a.t-b.t);let v=null;
+    for(const r of list){if(!v||r.t-v.t1>gap){v={cameraId:r.cameraId,standId:r.standId,t0:r.t,t1:r.t,n:0,photos:0,recs:[]};out.push(v)}v.t1=r.t;v.photos++;v.n=Math.max(v.n,r.count||1);v.recs.push(r)}}
+  return out}
 /* ============ STAND PICKER ============ */
 /* Hot / cold streaks and other heads-ups for one stand, from camera photos and the kill log. */
 function heatMap(c){const T=now();const k=c._heatK;if(c._heat&&k===c.records.length+'|'+Math.floor(T/HOUR))return c._heat;
-  const week={},last={},buck={};for(const r of c.records){if(r.kind!=='camera'||!r.standId||r.species!=='Deer')continue;if(r.t>T-7*DAY)week[r.standId]=(week[r.standId]||0)+(r.count||1);
-    last[r.standId]=Math.max(last[r.standId]||0,r.t);if((r.labels||[]).includes('Buck')&&r.t>T-7*DAY&&(!buck[r.standId]||r.t>buck[r.standId].t))buck[r.standId]=r}
+  const week={},most={},last={},buck={};const deer=c.records.filter(r=>r.kind==='camera'&&r.standId&&r.species==='Deer');
+  for(const v of visitsOf(deer.filter(r=>r.t>T-7*DAY))){week[v.standId]=(week[v.standId]||0)+1;most[v.standId]=Math.max(most[v.standId]||0,v.n)}
+  for(const r of deer){last[r.standId]=Math.max(last[r.standId]||0,r.t);if((r.labels||[]).includes('Buck')&&r.t>T-7*DAY&&(!buck[r.standId]||r.t>buck[r.standId].t))buck[r.standId]=r}
   const camSt=new Set(c.cameras.filter(x=>x.standId).map(x=>x.standId));const vals=[...camSt].map(id=>week[id]||0).sort((a,b)=>a-b);
-  const hot=vals.length>=3?vals[Math.floor(vals.length*.75)]:Infinity;c._heat={week,last,buck,camSt,hot,n:vals.length};c._heatK=c.records.length+'|'+Math.floor(T/HOUR);return c._heat}
+  const hot=vals.length>=3?vals[Math.floor(vals.length*.75)]:Infinity;c._heat={week,most,last,buck,camSt,hot,n:vals.length};c._heatK=c.records.length+'|'+Math.floor(T/HOUR);return c._heat}
 function standHeat(c,s){const H=heatMap(c),T=now(),out=[];
   const kill=allKills(c).find(k=>k.standId===s.id&&k.t>T-10*DAY);if(kill)out.push(['bad','🎯',`Deer killed here ${fAgo(kill.t)}${kill.by?' by '+kill.by:''} — may be pressured`]);
   if(!H.camSt.has(s.id)){out.push(['mut','📷','No camera here — no photo data']);return out}
   const w=H.week[s.id]||0;
-  if(w>0&&w>=H.hot)out.push(['hot','🔥',`Hot: ${w} deer on camera this week — one of the busiest stands`]);
-  else if(w>0)out.push(['ok','🦌',`${w} deer on camera this week`]);
+  const m=H.most[s.id]||0,vt=n=>`${n} deer visit${n>1?'s':''} this week${m>1?` (up to ${m} at once)`:''}`;
+  if(w>0&&w>=H.hot)out.push(['hot','🔥',`Hot: ${vt(w)} — one of the busiest stands`]);
+  else if(w>0)out.push(['ok','🦌',vt(w)]);
   else{const L=H.last[s.id];out.push(['cold','🧊',L?`Cold: no deer on camera in ${Math.max(1,Math.round((T-L)/DAY))} days`:'Cold: no deer on camera yet'])}
   const b=H.buck[s.id];if(b)out.push(['hot','🦌',`Buck on camera ${fAgo(b.t)}${b.buckName?` — “${b.buckName}”`:b.points?` (${b.points} pt)`:''}`]);
   return out}
@@ -222,18 +230,19 @@ function statGroups(c,kind,days){
   const g={};for(const r of recs){const st=standById(c,r.standId);const cam=c.cameras.find(k=>k.id===r.cameraId);const key=st?'s:'+st.id:'c:'+(cam?cam.id:'?');
     const G=g[key]||(g[key]={key,name:st?st.name:(cam?cam.name:'Camera'),stand:st,cams:new Set(),recs:[]});G.recs.push(r);if(cam)G.cams.add(cam.name)}
   return Object.values(g).map(G=>{const R=G.recs;const hr=Array(24).fill(0),wd=Object.fromEntries(DIRS.map(d=>[d,0])),tb=[0,0,0,0,0],moon={},pr={R:0,F:0,S:0},bucks={};let animals=0,day=0,known=0;
-    for(const r of R){const n=kind==='Buck'?Math.max(1,r.deerAI?.bucks||1):kind==='Doe'?Math.max(1,r.deerAI?.does||1):(r.count||1);animals+=n;hr[r.hr??hourIn(r.t,c.tz)]++;
+    const V=visitsOf(R);const visits=V.length;for(const v of V)animals+=v.n;
+    for(const r of V.map(v=>v.recs.find(x=>x.buckName)||v.recs[0])){hr[r.hr??hourIn(r.t,c.tz)]++;
       const d=dir8(r.wx);if(d)wd[d]++;const T=r.wx&&r.wx.temp;if(T!=null)tb[T<40?0:T<50?1:T<60?2:T<70?3:4]++;if(r.wx&&r.wx.moon)moon[r.wx.moon]=(moon[r.wx.moon]||0)+1;
       const pt=r.wx&&String(r.wx.pressureTrend||'')[0];if(pr[pt]!=null)pr[pt]++;const L=legal(r.t);if(L!=null){known++;if(L)day++}
       if(r.buckName){const b=bucks[r.buckName]||(bucks[r.buckName]={n:0,last:0});b.n++;b.last=Math.max(b.last,r.t)}}
     let best=0;for(let h=0;h<24;h++){if(hr[h]+hr[(h+1)%24]>hr[best]+hr[(best+1)%24])best=h}
     const winds=DIRS.filter(d=>wd[d]).sort((a,b)=>wd[b]-wd[a]);
-    return {...G,photos:R.length,animals,hr,wd,winds,best,tb,moon,pr,bucks,dayPct:known?Math.round(day/known*100):null,last:Math.max(...R.map(r=>r.t))}}).sort((a,b)=>b.animals-a.animals);
+    return {...G,photos:R.length,visits,animals,hr,wd,winds,best,tb,moon,pr,bucks,dayPct:known?Math.round(day/known*100):null,last:Math.max(...R.map(r=>r.t))}}).sort((a,b)=>b.visits-a.visits||b.animals-a.animals);
 }
 function vStats(){
   const c=camp();const kind=UI.statK||'Deer',days=UI.statD===undefined?30:UI.statD;const G=statGroups(c,kind,days);const kl=STAT_KINDS.find(k=>k[0]===kind)[1];
   const camRecs=c.records.filter(r=>r.kind==='camera');const unassigned=c.cameras.filter(k=>!k.standId&&camRecs.some(r=>r.cameraId===k.id));
-  const mx=Math.max(1,...G.map(g=>g.animals));const open=UI.statOpen;
+  const mx=Math.max(1,...G.map(g=>g.visits));const open=UI.statOpen;
   const detail=g=>`<div class="sdet">
     <h3>Time of day</h3>${bars(g.hr,[...Array(24)].map((_,h)=>(h%12||12)+(h<12?'a':'p')),{every:3,label:'Photos by hour',hi:h=>h===g.best||h===(g.best+1)%24})}
     <p class="sm mut">Busiest: <b>${hoursLabel(g.best)}</b>${g.dayPct!=null?` · ${g.dayPct}% during legal shooting light`:''}</p>
@@ -242,7 +251,7 @@ function vStats(){
     <h3>Temperature</h3>${bars(g.tb,['<40°','40s','50s','60s','70°+'],{label:'Photos by temperature'})}
     <div class="row" style="margin-top:8px;gap:14px;flex-wrap:wrap"><span class="sm"><b>Pressure:</b> rising ${g.pr.R} · falling ${g.pr.F} · steady ${g.pr.S}</span>
      <span class="sm"><b>Moon:</b> ${Object.entries(g.moon).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([m,n])=>esc(m)+' '+n).join(' · ')||'—'}</span></div>
-    ${Object.keys(g.bucks).length?`<h3>Named bucks here</h3><div class="list">${Object.entries(g.bucks).sort((a,b)=>b[1].last-a[1].last).map(([n,b])=>`<div class="li"><div class="grow"><b>“${esc(n)}”</b><div class="sm mut">${b.n} photo${b.n>1?'s':''} · last ${esc(fAgo(b.last))}</div></div></div>`).join('')}</div>`:''}
+    ${Object.keys(g.bucks).length?`<h3>Named bucks here</h3><div class="list">${Object.entries(g.bucks).sort((a,b)=>b[1].last-a[1].last).map(([n,b])=>`<div class="li"><div class="grow"><b>“${esc(n)}”</b><div class="sm mut">${b.n} visit${b.n>1?"s":""} · last ${esc(fAgo(b.last))}</div></div></div>`).join('')}</div>`:''}
     <h3>Latest</h3><div class="photos">${g.recs.filter(r=>r.thumb).slice(0,6).map(r=>`<button class="ph tacph" data-act="tacPhoto" data-id="${esc(r.id)}"><img src="${esc(r.thumb)}" alt="" loading="lazy"><span class="cnt">${esc(tacLabel(r))} · ${esc(fDay(r.t,c.tz))}</span></button>`).join('')}</div>
     ${g.stand?`<a class="btn ghost" style="margin-top:10px" href="#stand-${esc(g.stand.id)}">Open ${esc(g.stand.name)}</a>`:''}</div>`;
   // named bucks across the property
@@ -255,11 +264,11 @@ function vStats(){
    <section class="sec"><div class="sech"><h2>${esc(kl)} by stand · ${days?'last '+days+' days':'all photos'}</h2></div>
    ${G.length?`<div class="list">${G.map((g,i)=>`<div class="srow ${open===g.key?'open':''}"><button class="li sbtn" data-act="statOpen" data-k="${esc(g.key)}" aria-expanded="${open===g.key}">
       <span class="rank">${i+1}</span><div class="grow"><b>${esc(g.name)}</b>${!g.stand?' <span class="sm mut">(camera)</span>':''}
-       <div class="sbar"><i style="width:${Math.round(g.animals/mx*100)}%"></i></div>
-       <div class="sm mut">${g.animals} ${kind==='any'?'animals':esc(kl.toLowerCase())} in ${g.photos} photo${g.photos>1?'s':''} · best ${hoursLabel(g.best)}${g.winds.length?' · wind '+g.winds.slice(0,2).join(', '):''} · last ${esc(fAgo(g.last))}</div></div><span class="chev">${I.chev}</span></button>
+       <div class="sbar"><i style="width:${Math.round(g.visits/mx*100)}%"></i></div>
+       <div class="sm mut"><b>${g.visits} visit${g.visits>1?'s':''}</b> (${g.photos} photo${g.photos>1?'s':''}) · best ${hoursLabel(g.best)}${g.winds.length?' · wind '+g.winds.slice(0,2).join(', '):''} · last ${esc(fAgo(g.last))}</div></div><span class="chev">${I.chev}</span></button>
       ${open===g.key?detail(g):''}</div>`).join('')}</div>`:`<div class="empty">No ${esc(kl.toLowerCase())} in this window yet.</div>`}</section>
    ${Object.keys(nb).length?`<section class="sec"><div class="sech"><h2>Named bucks</h2></div><div class="list">${Object.entries(nb).sort((a,b)=>b[1].last-a[1].last).map(([n,b])=>{let bh=0;b.hr.forEach((v,h)=>{if(v>b.hr[bh])bh=h});return `<div class="li"><div class="grow"><b>“${esc(n)}”</b>${b.pts?` <span class="sm">${b.pts} pt</span>`:''}<div class="sm mut">${b.n} photo${b.n>1?'s':''} · last at ${esc(b.lastAt||'?')} ${esc(fAgo(b.last))} · usually around ${(bh%12||12)+(bh<12?' AM':' PM')}</div><div class="sm">${Object.entries(b.where).sort((x,y)=>y[1]-x[1]).map(([w,k])=>esc(w)+' '+k).join(' · ')}</div></div></div>`}).join('')}</div></section>`:''}
-   <p class="sm mut" style="margin-top:14px">Counts are camera photos, not individual deer — the same deer can show up many times. Weather is what the camera recorded at the moment of the photo.</p>`);
+   <p class="sm mut" style="margin-top:14px">A visit is a run of photos from one camera with no more than 15 minutes between them, so a deer standing at a feeder counts once, not 20 times. It still can't tell if the same deer comes back later. Weather is what the camera recorded at the moment of the photo.</p>`);
 }
 
 function vWildlife(){
