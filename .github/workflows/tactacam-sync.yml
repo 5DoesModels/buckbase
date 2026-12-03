@@ -29,7 +29,7 @@ jobs:
   sync:
     if: vars.TACTACAM_SYNC == 'on'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -41,6 +41,7 @@ jobs:
         run: pip install "reveal-cli @ git+https://github.com/jrprice78/reveal_cli.git@${REVEAL_CLI_REF}" "pillow>=10"
 
       - name: Sign in to Reveal
+        id: signin
         env:
           REVEAL_EMAIL: ${{ secrets.REVEAL_EMAIL }}
           REVEAL_PASSWORD: ${{ secrets.REVEAL_PASSWORD }}
@@ -66,17 +67,25 @@ jobs:
       - name: Photo details, tags and weather
         run: reveal --client ios export --from "${{ steps.win.outputs.export_from }}" --format json --out raw/export.json
 
+      # Capped so a big first pull still saves what it got; the next run continues.
       - name: Download new photos
+        timeout-minutes: 55
+        continue-on-error: true
         run: |
           mkdir -p raw/dl data/tactacam/state
           cp data/tactacam/state/.reveal-state.json raw/dl/ 2>/dev/null || true
-          reveal --client ios download --new --from "${{ steps.win.outputs.start }}" --out raw/dl || [ $? -eq 2 ]
-          cp raw/dl/.reveal-state.json data/tactacam/state/ 2>/dev/null || true
+          reveal --client ios download --new --workers 8 --from "${{ steps.win.outputs.start }}" --out raw/dl || [ $? -eq 2 ]
+
+      - name: Save download progress
+        if: ${{ !cancelled() && steps.signin.outcome == 'success' }}
+        run: cp raw/dl/.reveal-state.json data/tactacam/state/ 2>/dev/null || true
 
       - name: Build BuckBase data (small thumbnails, no GPS)
+        if: ${{ !cancelled() && steps.signin.outcome == 'success' }}
         run: python tools/tactacam_build.py --raw raw --out data/tactacam --keep-days "${{ vars.TACTACAM_KEEP_DAYS || 120 }}"
 
       - name: Commit
+        if: ${{ !cancelled() && steps.signin.outcome == 'success' }}
         run: |
           git config user.name "buckbase-sync"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
