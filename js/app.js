@@ -7,7 +7,6 @@ const $=s=>document.querySelector(s);
 const camp=()=>STORE.camps.find(c=>c.id===STORE.campId);
 const now=()=>Date.now();
 const save=()=>persist();
-const wxFor=c=>c.demo&&UI.wx.mode==='demo'?{mode:'demo'}:{...UI.wx,mode:'manual'};
 const standById=(c,id)=>c.stands.find(s=>s.id===id);
 const can=(c,what)=>c.role==='Admin'||what==='member';
 
@@ -24,23 +23,6 @@ function nextSession(c){
 function sesLabel(c,ymd,ses){const today=ymdOf(now(),c.tz);const d=ymd===today?'Today':ymd===addDays(today,1)?'Tomorrow':fDay(atLocal(ymd,'12:00',c.tz),c.tz);return `${d} ${ses==='AM'?'morning':'evening'}`}
 
 /* ---------- shell ---------- */
-const NAV=[['home','Home',I.home],['stands','Stands',I.stand],['pick','Pick stand',I.pick],['wildlife','Wildlife',I.wild]];
-const NAV1=[['wanted','Wanted board',I.wanted],['fame','Hall of Fame',I.trophy],['plans','Saved hunts',I.plans],['draw','Stand draw',I.chip],['calendar','Season calendar',I.cal],['kills','Kills',I.target]];
-const NAV2=[['map','Property map',I.map],['cameras','Cameras',I.cam],['creek','Creek crossing',I.creek],['journal','Field journal',I.book]];
-const NAV3=[['history','Camp history',I.hist],['families','Families',I.users],['manage','Camp management',I.gear],['projects','Projects',I.tool],['feeders','Feeders',I.feeder],['sources','Data & integrations',I.plug]];
-function shell(route,inner){
-  const c=camp();const r=route.split('-')[0];
-  const cur=k=>k===r||(k==='stands'&&r==='stand')?'aria-current="page"':'';
-  const railLink=([k,l,ic])=>`<a href="#${k}" ${cur(k)}>${ic}${l}</a>`;
-  const inMore=!NAV.some(n=>n[0]===r);
-  return `<header class="top"><div class="topin"><a class="mark" href="#home" aria-label="BuckBase home">${logo()}<span>Buck<b>Base</b></span></a>
-    <button class="campsw" data-act="go" data-h="camps" aria-label="Switch camp, current: ${esc(c.name)}">${I.map}<span>${esc(c.name)}</span></button></div>
-</header>
-
-  <div class="shell"><nav class="rail" aria-label="Main">${NAV.map(railLink).join('')}<div class="grp">Hunting</div>${NAV1.map(railLink).join('')}<div class="grp">Property</div>${NAV2.map(railLink).join('')}<div class="grp">Camp</div>${NAV3.map(railLink).join('')}</nav>
-  <main id="main" tabindex="-1">${inner}<p class="foot">BuckBase v0.11 · saved in this browser · <a href="#sources">Data & integrations</a></p></main></div>
-  <nav class="tabbar" aria-label="Main">${NAV.map(([k,l,ic])=>`<a href="#${k}" class="${k==='pick'?'pick':''}" ${cur(k)}>${ic}<span>${l==='Pick stand'?'Pick':l}</span></a>`).join('')}<a href="#more" ${inMore?'aria-current="page"':''}>${I.more}<span>More</span></a></nav>`;
-}
 const head=(title,sub,backH,backL)=>`<div class="pagehead">${backH?`<a class="back" href="#${backH}">${I.back}${esc(backL)}</a>`:''}<h1>${esc(title)}</h1>${sub?`<p>${sub}</p>`:''}</div>`;
 const why=list=>list.length?`<ul class="why">${list.map(([k,t])=>`<li style="color:var(--${k==='ok'?'ok':k==='bad'?'bad':k==='warn'?'warn':'unk'})">${SI[k]}<span style="color:var(--ink)">${esc(t)}</span></li>`).join('')}</ul>`:'';
 
@@ -63,6 +45,7 @@ function vCamps(){
   <main style="max-width:760px">${head('My camps','Choose a property. Each camp keeps its own stands, members, records and settings.')}
   <div class="list">${STORE.camps.map(c=>`<a class="li" href="#home" data-act="openCamp" data-id="${esc(c.id)}"><div class="grow"><h2>${esc(c.name)}</h2><div class="mut">${esc(c.place||'No location set')}</div>
    <div class="row" style="margin-top:6px"><span class="sm mut">${(c.species||[]).join(' · ')}</span><span class="sm mut">${c.stands.length} stands · ${c.members.length} member${c.members.length===1?'':'s'} · ${esc(c.role)}</span></div></div><span class="chev">${I.chev}</span></a>`).join('')}</div>
+  ${STORE.camps.every(c=>c.demo)?`<section class="card setupcard" style="margin-top:16px"><h2>New here?</h2><p class="mut" style="margin:6px 0 12px">Set up your own camp in a few steps: name it, bring in your Google Earth map, rate your stands, add cameras, invite your people. The Bluffs is a sample camp to look around in.</p><button class="btn big cu" data-act="createCamp">Set up my camp</button></section>`:''}
   <div class="row" style="margin-top:16px"><button class="btn pri grow" data-act="createCamp">${I.plus}Create a camp</button><button class="btn grow" data-act="joinCamp">Join with invite code</button></div>
   <p class="foot">Camps are kept in this browser only. Sharing a camp with other members needs the shared database (see Data & integrations).</p></main>`;
 }
@@ -81,10 +64,11 @@ function vHome(){
   const recent=c.records.filter(r=>r.kind==='camera'&&r.species==='Deer'||r.kind==='sit'&&r.deer>0).slice(0,4);
   const alerts=homeAlerts(c,R,upcoming);
   return shell('home',`
-  ${pending.map(p=>`<div class="card pulse" style="margin-bottom:16px;border:2px solid var(--cu)"><div class="row sp nw"><div><h2>How was your hunt?</h2><p class="mut">${esc(sesLabel(c,p.ymd,p.session))} · ${p.standIds.map(id=>esc(standById(c,id)?.name||'Removed stand')).join(', ')}</p></div></div>
+  ${homeSetup(c)}
+  ${pending.filter(()=>false).map(p=>`<div class="card pulse" style="margin-bottom:16px;border:2px solid var(--cu)"><div class="row sp nw"><div><h2>How was your hunt?</h2><p class="mut">${esc(sesLabel(c,p.ymd,p.session))} · ${p.standIds.map(id=>esc(standById(c,id)?.name||'Removed stand')).join(', ')}</p></div></div>
    <div class="row" style="margin-top:12px"><button class="btn cu grow" data-act="checkin" data-id="${p.id}">Log it — 20 seconds</button><button class="btn" data-act="skipCheckin" data-id="${p.id}">Later</button></div></div>`).join('')}
   <section class="hero" aria-labelledby="hh">${R.wind?`<canvas class="wind" data-deg="${Math.round(R.wind.deg)}" data-mph="${R.wind.spd}" aria-hidden="true"></canvas>`:''}
-    <div class="row sp"><h2 id="hh" style="font-size:clamp(24px,5vw,32px)">${esc(sesLabel(c,ymd,ses))}</h2>${c.demo?prov('fcst'):R.wind?prov('manual'):prov('off','Forecast not connected')}</div>
+    <div class="row sp"><h2 id="hh" style="font-size:clamp(24px,5vw,32px)">${esc(sesLabel(c,ymd,ses))}</h2>${R.wind?wxChip(c):prov('off',c.demo?'No forecast':'Loading forecast…')}</div>
     <div class="seg" role="group" aria-label="Session" style="margin-top:12px">${opts.map(([y,s])=>`<button data-act="homeSes" data-y="${y}" data-s="${s}" aria-pressed="${y===ymd&&s===ses}">${y===today?'Today':'Tomorrow'} ${s}</button>`).join('')}</div>
     <div class="herogrid"><div>
       ${R.wind?`<div class="row nw" style="gap:14px"><span class="sway" style="color:var(--onslate)">${windArrow(R.wind.deg,54)}</span><div><div class="num n1">${R.wind.dir} ${R.wind.spd}<span style="font-size:.45em;font-weight:700"> mph</span></div>
@@ -98,6 +82,7 @@ function vHome(){
       ${top.length&&R.wind?top.map((x,i)=>`<a class="toppick" href="#stand-${esc(x.stand.id)}"><span class="rank">${i+1}</span><div class="grow"><b>${esc(x.stand.name)}</b><div class="sm mut">${esc((x.reasons[0]||['',''])[1])+(x.flags.length?` · ${x.flags.length} caution${x.flags.length>1?'s':''}`:'')}</div></div><div class="fit"><b data-count="${x.fit}">${x.fit}</b><small class="mut">/100</small></div></a>`).join('')
         :`<p class="mut" style="padding:12px 0">Picks need a wind direction.</p>`}
       <a class="btn big cu" href="#pick" data-act="pickFrom" data-y="${ymd}" data-s="${ses}" style="margin-top:12px">${I.pick}Pick my stand</a>
+      <button class="btn ghost loghunt" data-act="logHunt">Hunted today? Log it — 20 seconds</button>
     </div></div>
   </section>
 
@@ -109,16 +94,13 @@ function vHome(){
 
   ${alerts.length?`<section class="sec"><div class="sech"><h2>Alerts</h2></div><div class="list">${alerts.map(([k,t,h])=>`<${h?`a href="#${h}"`:'div'} class="li"><span style="color:var(--${k==='warn'?'warn':k==='bad'?'bad':'unk'})">${SI[k]}</span><span class="grow">${esc(t)}</span>${h?`<span class="chev">${I.chev}</span>`:''}</${h?'a':'div'}>`).join('')}</div></section>`:''}
 
-  <section class="sec"><div class="sech"><h2>Saved hunts</h2><a href="#plans">All plans</a></div>
-    ${upcoming.length?`<div class="list">${upcoming.slice(0,2).map(p=>planRow(c,p)).join('')}</div>`:`<div class="empty">No upcoming plans. Save stands from the picker and BuckBase will brief you before the hunt.</div>`}</section>
-
   <section class="sec"><div class="sech"><h2>Recent deer activity</h2><a href="#wildlife">Wildlife</a></div>
     ${recent.length?`<div class="list">${recent.map(r=>activityRow(c,r)).join('')}</div>`:`<div class="empty">No observations yet.</div>`}
     <p class="sm mut" style="margin-top:6px">Where deer were — not where they are now.</p></section>
 
-  <section class="sec"><div class="tiles"><a class="tile" href="#wanted">${I.wanted}Wanted</a><a class="tile" href="#fame">${I.trophy}Hall of Fame</a><a class="tile" href="#draw">${I.chip}Stand draw</a><a class="tile" href="#calendar">${I.cal}Calendar</a>
-    <a class="tile" href="#kills">${I.target}Kills</a><a class="tile" href="#projects">${I.tool}Projects</a><a class="tile" href="#map">${I.map}Map</a><a class="tile" href="#history">${I.hist}History</a></div>
-    <a class="li" href="#manage" style="margin-top:14px;border:1px solid var(--line);border-radius:var(--r);background:var(--surf)"><span class="mut">${I.gear}</span><span class="grow">Camp management <span class="mut sm">· feeders, projects, members</span></span><span class="chev">${I.chev}</span></a></section>`);
+  <section class="sec"><div class="tiles"><a class="tile" href="#map">${I.map}Property map</a><a class="tile" href="#cameras">${I.cam}Cameras</a><a class="tile" href="#calendar">${I.cal}Calendar</a><a class="tile" href="#draw">${I.chip}Stand draw</a>
+    <a class="tile" href="#wanted">${I.wanted}Wanted</a><a class="tile" href="#kills">${I.target}Kills</a><a class="tile" href="#fame">${I.trophy}Hall of Fame</a><a class="tile" href="#feeders">${I.feeder}Feeders</a></div>
+</section>`);
 }
 function homeAlerts(c,R,upcoming){
   const a=[];
@@ -152,7 +134,7 @@ function vPick(){
       ${x.leave&&!x.excluded?`<p class="sm" style="margin-top:8px"><b>Leave camp by ${fTime(x.leave,c.tz)}</b> <span class="mut">to be settled at legal light</span></p>`:''}
       ${R.hrs.length&&!x.excluded?`<details class="more"><summary>Hour by hour and score breakdown</summary>${windStrip(R.hrs,c,s)}
         <div class="parts"><div>Wind<b>${x.parts.wind??'—'}/50</b></div><div>Tier<b>${x.parts.tier}/20</b></div><div>Activity<b>${x.parts.act}/20</b></div><div>Rest<b>${x.parts.rest}/10</b></div></div>${why(x.reasons.slice(3))}</details>`:''}
-      <div class="row" style="margin-top:12px"><button class="btn ${saved?'on':''}" data-act="toggleSave" data-id="${esc(s.id)}" aria-pressed="${saved}">${saved?I.saved+'Saved':I.save+'Save'}</button>
+      <div class="row" style="margin-top:12px">
       ${!x.excluded?`<button class="btn" data-act="reserve" data-id="${esc(s.id)}">${x.resv&&x.resv.by===c.me?'Release reservation':I.lock+'Reserve'}</button>`:''}<a class="btn ghost" href="#stand-${esc(s.id)}">Stand profile</a></div>
     </div></div></article>`};
   return shell('pick',`${head('Pick my stand','Ranked for one hunt using each stand\'s wind ratings, tier, recent activity, rest, access and availability.')}
@@ -160,25 +142,26 @@ function vPick(){
     <label for="pday">Day</label><select id="pday" data-act="pickDay">${days.map(d=>`<option value="${d}" ${d===UI.pickYmd?'selected':''}>${d===today?'Today':d===days[1]?'Tomorrow':''} ${esc(fDay(atLocal(d,'12:00',c.tz),c.tz))}</option>`).join('')}</select>
     <label>Session</label><div class="seg" role="group" aria-label="Session">${['AM','PM'].map(s=>`<button data-act="pickSes" data-s="${s}" aria-pressed="${UI.pickSes===s}">${s==='AM'?'Morning':'Evening'}</button>`).join('')}</div>
     <label>Wind source</label><div class="seg" role="group" aria-label="Wind source">
-      ${c.demo?`<button data-act="wxMode" data-m="demo" aria-pressed="${UI.wx.mode==='demo'}">Sample forecast</button>`:`<button disabled aria-disabled="true" title="No forecast integration yet">Live forecast (not connected)</button>`}
-      <button data-act="wxMode" data-m="manual" aria-pressed="${UI.wx.mode!=='demo'||!c.demo}">Enter it myself</button></div>
-    ${UI.wx.mode!=='demo'||!c.demo?`<div class="f3"><div><label for="mdir">From</label><select id="mdir" data-act="wxIn" data-k="dir">${DIRS.map(d=>`<option ${d===UI.wx.dir?'selected':''}>${d}</option>`).join('')}</select></div>
+      ${c.demo?`<button data-act="wxMode" data-m="demo" aria-pressed="${wxFor(c).mode==='demo'}">Sample forecast</button>`:`<button data-act="wxMode" data-m="live" aria-pressed="${wxFor(c).mode==='live'}" ${c.fc?'':'disabled'}>${c.fc?'Weather Service forecast':'Loading forecast…'}</button>`}
+      <button data-act="wxMode" data-m="manual" aria-pressed="${wxFor(c).mode==='manual'}">Enter it myself</button></div>
+    ${wxFor(c).mode==='manual'?`<div class="f3"><div><label for="mdir">From</label><select id="mdir" data-act="wxIn" data-k="dir">${DIRS.map(d=>`<option ${d===UI.wx.dir?'selected':''}>${d}</option>`).join('')}</select></div>
       <div><label for="mspd">Speed mph</label><input id="mspd" type="number" inputmode="numeric" min="0" max="60" value="${esc(UI.wx.spd)}" data-act="wxIn" data-k="spd"></div>
       <div><label for="mgust">Gusts mph</label><input id="mgust" type="number" inputmode="numeric" min="0" max="80" value="${esc(UI.wx.gust)}" data-act="wxIn" data-k="gust"></div></div>
       <div class="f2"><div><label for="msd">Shifts to (optional)</label><select id="msd" data-act="wxIn" data-k="shiftDir"><option value="">No shift</option>${DIRS.map(d=>`<option ${d===UI.wx.shiftDir?'selected':''}>${d}</option>`).join('')}</select></div>
       <div><label for="msa">At</label><input id="msa" type="time" value="${esc(UI.wx.shiftAt)}" data-act="wxIn" data-k="shiftAt"></div></div>`:''}
-    <div class="row" style="margin-top:14px">${R.wind?`<b>${R.wind.dir} ${R.wind.spd} mph</b><span class="mut">gusts ${R.wind.gust}${R.wind.shift?` · shifts ${R.wind.shift.from}→${R.wind.shift.to}`:''}</span>`:'<b>No wind entered</b>'}${c.demo&&UI.wx.mode==='demo'?prov('fcst'):prov('manual')}</div>
+    <div class="row" style="margin-top:14px">${R.wind?`<b>${R.wind.dir} ${R.wind.spd} mph</b><span class="mut">gusts ${R.wind.gust}${R.wind.shift?` · shifts ${R.wind.shift.from}→${R.wind.shift.to}`:''}</span>`:'<b>No wind entered</b>'}${wxChip(c)}</div>
     <p class="sm mut" style="margin-top:6px">Window ${fTime(R.w.start,c.tz)}–${fTime(R.w.end,c.tz)}. Wind is the direction it blows from.</p>
   </section>
   <details class="more card" style="margin-top:12px"><summary>How the fit score works</summary><div class="sm">
     <p>The fit score (0–100) ranks stands for this hunt. <b>It is not a probability of seeing deer.</b></p>
     <p style="margin-top:8px"><b>First, hard rules:</b> stands that need an impassable crossing, are reserved by someone else, or are marked unsafe are listed as unavailable. Stands whose wind rating is poor for most of the window are listed separately.</p>
-    <p style="margin-top:8px"><b>Then points:</b> Wind 50 (average of each hour's rating for this stand: Best 3, Good 2, Poor 1, Avoid 0) · Tier 20 (A 20, B 13, C 6) · Recent activity 20 (deer per sit over 30 days and camera deer detections per day of uptime, each compared with the camp average; neutral 10 when there is too little data) · Rest 10 (minus 5 per sit in the last 3 days).</p>
+    <p style="margin-top:8px"><b>Then points:</b> Wind 50 (average of each hour's rating for this stand: Best 3, Good 2, Poor 1, Avoid 0) · Tier 20 (S 20, A 17, B 13, C 9, D 5, F 1) · Recent activity 20 (deer per sit over 30 days and camera deer detections per day of uptime, each compared with the camp average; neutral 10 when there is too little data) · Rest 10 (minus 5 per sit in the last 3 days).</p>
+    <p style="margin-top:8px"><b>Stand type:</b> on a marginal (Poor) wind, a box blind counts a half step better and a ground blind a half step worse. Turn this off in Camp → Settings.</p>
     <p style="margin-top:8px">Unknown crossings and unverified reports are flagged, never hidden.</p></div></details>
   <section class="sec"><div class="sech"><h2>Recommended · ${R.rec.length}</h2></div>${R.rec.map((x,i)=>card(x,i,'rec')).join('')||'<div class="empty">No stands suit this wind.</div>'}</section>
   ${R.poor.length?`<section class="sec"><div class="sech"><h2>Poor wind today · ${R.poor.length}</h2></div><details class="more"><summary>Show ${R.poor.length} stands</summary>${R.poor.map((x,i)=>card(x,i,'poor')).join('')}</details></section>`:''}
   ${R.unavailable.length?`<section class="sec"><div class="sech"><h2>Unavailable · ${R.unavailable.length}</h2></div>${R.unavailable.map((x,i)=>card(x,i,'un')).join('')}</section>`:''}
-  ${sl.length?`<div class="stickybar"><span class="grow"><b>${sl.length} saved</b> <span class="mut sm">${sl.map(id=>esc(standById(c,id)?.name)).join(', ')}</span></span><button class="btn cu" data-act="newPlan">Monitor these</button></div>`:''}`);
+`);
 }
 
 /* ============ SAVED HUNTS ============ */
@@ -272,7 +255,7 @@ function vStand(id){
   <div class="acts">
     <button class="btn cu" data-act="logRec" data-k="harvest" data-id="${esc(id)}">${I.target}Add kill</button>
     <button class="btn pri" data-act="logRec" data-k="sighting" data-id="${esc(id)}">${I.eye}Add sighting</button>
-    <button class="btn ${saved?'on':''}" data-act="toggleSave" data-id="${esc(id)}">${saved?I.saved+'Saved':I.save+'Save stand'}</button>
+    <button class="btn" data-act="reserve" data-id="${esc(id)}">${I.lock}Reserve</button>
     <button class="btn" data-act="editStand" data-id="${esc(id)}">${I.edit}Edit stand</button>
     ${f?`<button class="btn" data-act="editFeeder" data-id="${esc(f.id)}">${I.feeder}Edit feeder</button>`:`<button class="btn" data-act="editFeeder" data-id="" data-stand="${esc(id)}">${I.feeder}Add feeder</button>`}
     ${standLL(s)?`<a class="btn" href="${gmapsAt(standLL(s).lat,standLL(s).lng)}" target="_blank" rel="noopener">${I.pin}View location</a>`:`<a class="btn" href="#map">${I.pin}View location</a>`}</div>
@@ -320,9 +303,9 @@ function vStands(){
      <div class="meta">${last?'Last hunted '+(now()-last.t<60*DAY?esc(fAgo(last.t)):esc(fmtr(c.tz,{month:'short',year:'numeric'}).format(new Date(last.t)))):'No hunts logged'}</div>${st?`<div style="margin-top:4px">${st}</div>`:''}</div></a>`};
   return shell('stands',`${head(`Stand directory`,`${c.stands.length} stands at ${esc(c.name)}. Status is for ${esc(sesLabel(c,ns.ymd,ns.ses).toLowerCase())}.`)}
   <div class="sbig">${I.pick}<input id="sq" type="search" placeholder="Find a stand by name" value="${esc(UI.q)}" data-act="sq" aria-label="Search stands"></div>
-  <div class="row" style="margin-top:12px"><div class="seg" role="group" aria-label="Tier" style="flex:1 1 260px">${['All','A','B','C'].map(t=>`<button data-act="tier" data-t="${t}" aria-pressed="${UI.tier===t}">${t==='All'?'All tiers':'Tier '+t}</button>`).join('')}</div>
+  <div class="row" style="margin-top:12px"><div class="seg" role="group" aria-label="Tier" style="flex:1 1 260px">${['All',...TIERS].map(t=>`<button data-act="tier" data-t="${t}" aria-pressed="${UI.tier===t}">${t==='All'?'All':t}</button>`).join('')}</div>
    <div class="seg" role="group" aria-label="Sort" style="flex:1 1 260px">${Object.keys(sorts).map(k=>`<button data-act="ssort" data-k="${k}" aria-pressed="${(UI.ssort||'Name')===k}">${k}</button>`).join('')}</div></div>
-  ${can(c,'admin')?`<button class="btn pri" data-act="editStand" data-id="" style="margin-top:12px">${I.plus}Add stand</button>`:''}
+  ${can(c,'admin')?`<div class="row" style="margin-top:12px"><button class="btn cu" data-act="bulkStands">${I.edit}Rate stands from a list</button><button class="btn" data-act="editStand" data-id="">${I.plus}Add stand</button></div>`:''}
   <div class="sgrid" style="margin-top:14px" id="standlist">${list.map(card).join('')||'<div class="empty">No stands yet.</div>'}</div>
   <p class="sm mut" style="margin-top:10px">The small rose shows each stand's good winds — copper is best.</p>`);
 }
@@ -335,7 +318,7 @@ function vMap(){
     <div class="mapbox" style="margin-top:14px">${mapSvg(c,{layers:L,avail:L.avail?avail:{}})}</div>
     ${statusBox('unk','Sample layout, not your property','Positions are illustrative until you import.')}`)}
   const noLoc=c.stands.filter(s=>s.lat==null);const lines=c.geo.lines||[];const creeks=lines.filter(l=>l.kind==='creek').length;
-  const st=UI.mapStyle||'plain';
+  const st=UI.mapStyle||'topo';
   return shell('map',`<div class="row sp" style="margin-bottom:12px"><div><h1 style="font-size:clamp(26px,5vw,36px)">Property map</h1><p class="mut sm">${c.stands.length-noLoc.length} of ${c.stands.length} stands placed · ${creeks} creek line${creeks===1?'':'s'}</p></div></div>
   <div class="lmwrap">
    <div id="livemap" class="lmap"><div class="lmload">Loading map…</div></div>
@@ -349,13 +332,16 @@ function vMap(){
    <div class="tilenote" id="tilenote" hidden>Map and satellite photos are blocked in this Claude preview. They'll load on your own BuckBase site (Cloudflare).</div>
   </div>
   <div class="maptools">
-   <button class="btn cu" data-act="mlCreeks">${I.creek}Find creeks (USGS)</button>
-   <button class="btn" data-act="mlTrace" data-k="creek">${I.edit}Draw a creek</button>
+   <button class="btn cu" data-act="mlAddStand">${I.plus}Add a stand</button>
+   <button class="btn ${UI.editStands?'on':''}" data-act="mlEditStands" aria-pressed="${!!UI.editStands}">${I.pin}${UI.editStands?'Done moving':'Move or delete stands'}</button>
    <button class="btn" data-act="mlTrace" data-k="trail">${I.edit}Draw a trail</button>
    <button class="btn" data-act="mlSetCamp">${I.home}${campPt(c)?'Move camp spot':'Set camp spot'}</button>
+   <button class="btn" data-act="mlTrace" data-k="creek" title="BuckBase needs the creek as a line to tell which stands are across it">${I.creek}Trace the creek</button>
    <button class="btn" data-act="importMap">${I.plus}Import again / add file</button>
    ${c.lat?`<a class="btn ghost" href="${gmapsAt(c.lat,c.lon)}" target="_blank" rel="noopener">${I.pin}Google Maps</a>`:''}</div>
+  ${(()=>{const ns=nextSession(c);const W=rankStands(c,ns.ymd,ns.ses,wxFor(c)).wind;return W?`<p class="sm" style="margin-top:8px"><span class="glowkey"></span> Glowing stands suit ${esc(sesLabel(c,ns.ymd,ns.ses).toLowerCase())}'s <b>${W.dir} ${W.spd} mph</b> wind. Faded ones don't.</p>`:''})()}
   ${!campPt(c)?`<p class="sm" style="margin-top:8px">${SI.warn} Set the camp spot so BuckBase can tell which stands are across the creek.</p>`:''}
+  ${campPt(c)&&!(c.geo.lines||[]).some(l=>l.kind==='creek')?`<p class="sm" style="margin-top:8px">${SI.unk} The creek shows on satellite, but BuckBase can't read pictures — trace it once (or mark an imported line as the creek) so stands across it get flagged.</p>`:''}
   <section class="sec"><div class="sech"><h2>Lines on the map · ${lines.length}</h2><span class="sm mut">tap a line on the map to change it too</span></div>
    ${lines.length?`<div class="list">${lines.map((l,i)=>`<div class="li"><span class="lsw ${esc(l.kind)}"></span><div class="grow"><b>${esc(l.name)}</b><div class="sm mut">${l.src==='usgs'?'USGS stream map':l.src==='drawn'?'Drawn here':'Your Google Earth file'}${l.inter?' · intermittent':''}</div></div>
      <select data-act="mlLineSel" data-i="${i}" aria-label="Type of ${esc(l.name)}" style="width:auto;min-width:120px">${[['creek','Creek / water'],['trail','Trail'],['road','Road']].map(([k,t])=>`<option value="${k}" ${l.kind===k?'selected':''}>${t}</option>`).join('')}</select>
@@ -518,7 +504,7 @@ function vCalendar(){
     return `<div class="month" style="animation-delay:${mi*35}ms"><h3>${fmtr(c.tz,{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(y,m,15)))}</h3><div class="dgrid">${'SMTWTFS'.split('').map(x=>`<span class="wd">${x}</span>`).join('')}${cells}</div></div>`}).join('');
   const seasons=c.events.filter(e=>e.kind==='season').sort((a,b)=>a.start.localeCompare(b.start));
   const other=c.events.filter(e=>e.kind!=='season'&&seasonYearOf(e.start)===yr).sort((a,b)=>a.start.localeCompare(b.start));
-  return shell('calendar',`${head(`${seasonLabel(yr)} season`,`${huntDays} days with a deer season open · ${gunDays} firearms days`)}
+  return shell('calendar',`<button class="btn ghost" data-act="calView" data-v="month">${I.back}Month view</button>${head(`${seasonLabel(yr)} season`,`${huntDays} days with a deer season open · ${gunDays} firearms days`)}
   <div class="row"><button class="btn" data-act="calYr" data-d="-1">${I.back}${seasonLabel(yr-1)}</button><button class="btn" data-act="calYr" data-d="1">${seasonLabel(yr+1)}${I.chev}</button>
    <button class="btn cu" data-act="addEvent" data-k="work">${I.plus}Suggest a work weekend</button><button class="btn" data-act="addEvent" data-k="event">${I.plus}Add event</button></div>
   <div class="lg" style="margin:14px 0"><span><i style="background:var(--cu)"></i>Firearms</span><span><i style="background:var(--slate)"></i>Primitive</span><span><i style="background:#CFE0EC"></i>Youth & veterans</span><span><i style="background:var(--surf2);border:1px solid var(--line2)"></i>Archery</span><span><i style="background:var(--warn);border-radius:50%;width:10px;height:10px"></i>Work weekend</span><span><i style="background:var(--ink);border-radius:50%;width:10px;height:10px"></i>Event / plan</span></div>
@@ -619,7 +605,7 @@ function killDialog(c,r,standId){
   r=r||{standId:standId||'',hunter:c.me,harvest:{species:(c.species||['Buck'])[0],detail:'',photos:[]},notes:''};
   openDialog(isNew?'Add a kill':'Edit kill',`
    <label>Species</label><div class="chips">${[...new Set([...(c.species||[]),'Other'])].map((k,i)=>`<label><input type="radio" name="species" value="${esc(k)}" ${kSpecies(r)===k||(isNew&&i===0)?'checked':''}>${esc(k)}</label>`).join('')}</div>
-   <div class="f2"><div>${sel('hunter','Hunter',[...new Set([...c.members.map(m=>m.name),r.hunter])].map(n=>[n,n]),r.hunter)}</div><div>${sel('stand','Stand',[['','Other / not a stand'],...c.stands.map(s=>[s.id,s.name])],r.standId)}</div></div>
+   <div class="f2"><div><label for="i_hunter">Hunter</label><input id="i_hunter" name="hunter" list="hunters" value="${esc(r.hunter||'')}" required autocomplete="off" placeholder="Type a name"><datalist id="hunters">${c.members.map(m=>`<option value="${esc(m.name)}">`).join('')}</datalist></div><div>${sel('stand','Stand',[['','Other / not a stand'],...c.stands.map(s=>[s.id,s.name])],r.standId)}</div></div>
    <div class="f2"><div>${fld('d','Date',d,'date','required')}</div><div>${fld('tm','Time',tm,'time')}</div></div>
    ${(()=>{const x=hst(r.harvest);return `<div class="f3"><div>${fld('pts','Points',x.pts??'','number','min="0" max="40" inputmode="numeric"')}</div><div>${fld('lb','Weight (lb)',x.lb??'','number','min="0" max="600" inputmode="numeric"')}</div><div>${fld('spread','Spread (in)',x.spread??'','number','min="0" max="40" step="0.1" inputmode="decimal"')}</div></div>`})()}
    ${(c.wanted||[]).some(w=>w.status!=='Harvested'||(r.id&&w.killId===r.id))?sel('wanted','Was this a deer from the Wanted board?',[['','No'],...c.wanted.filter(w=>w.status!=='Harvested'||(r.id&&w.killId===r.id)).map(w=>[w.id,`"${w.name}"`])],(r.id&&c.wanted.find(w=>w.killId===r.id)||{}).id||UI.prefWanted||''):''}
@@ -994,7 +980,7 @@ function vWantedOne(id){
      <p style="margin-top:12px">${esc(w.desc||'')}</p></div>
     <div class="card"><div class="row sp"><h3>Where he's been</h3><span class="sm mut">schematic</span></div><div class="wmap">${wMap(c,ss)}</div></div></div>
    <div class="row" style="margin-top:14px"><button class="btn big cu" data-act="addSighting" data-id="${esc(w.id)}" style="flex:1 1 220px">${I.eye}I saw him</button>
-    ${w.status!=='Harvested'?`<button class="btn big" data-act="wantedKill" data-id="${esc(w.id)}" style="flex:1 1 220px">${I.target}He's down</button>`:''}<button class="btn" data-act="editWanted" data-id="${esc(w.id)}">${I.edit}Edit poster</button></div>
+    ${w.status!=='Harvested'?`<button class="btn big" data-act="wantedKill" data-id="${esc(w.id)}" style="flex:1 1 220px">${I.target}He's down</button>`:''}<button class="btn" data-act="editWanted" data-id="${esc(w.id)}">${I.edit}Edit poster</button><button class="btn danger" data-act="delWanted" data-id="${esc(w.id)}">Take poster down</button></div>
    <section class="sec"><div class="sech"><h2>When he moves</h2><span class="sm mut">${ss.length} sightings</span></div>
     <div class="hours" style="height:90px">${hrs.map((v,h)=>`<i style="height:${100*v/hm}%;${v?'background:var(--cu)':''}" title="${h}:00 — ${v}"></i>`).join('')}</div>
     <div class="hlab">${hrs.map((_,h)=>`<span>${h%6===0?(h===0?'12a':h===12?'12p':h>12?h-12+'p':h+'a'):''}</span>`).join('')}</div>
@@ -1112,7 +1098,7 @@ function applyImport(c,o){
   if(o.x&&cp)c.stands.filter(s=>s.lat!=null).forEach(s=>{s.crossing=crossesCreek(c.geo,cp,s)});
   if(cp)c.stands.filter(s=>s.lat!=null&&(!s.travel||s.src==='user')).forEach(s=>{s.distMi=+distMi(cp,s).toFixed(2)});
   if(o.sun){const ctr=geoCenter({polys:g.polys,points:g.points});if(ctr){c.lat=+ctr.lat.toFixed(4);c.lon=+ctr.lng.toFixed(4)}}
-  syncStandXY(c);IMP=null;save();dlg.close();location.hash='map';render();setTimeout(()=>burst(),200);
+  syncStandXY(c);IMP=null;c.fc=null;save();dlg.close();if(location.hash==='#setup'){UI.setupStep='winds'}else location.hash='map';render();loadForecast(c,true);setTimeout(()=>burst(),200);
   toast(`${added} stand${added===1?'':'s'} added, ${updated} updated${added?' — rate their winds next':''}`);
 }
 
@@ -1231,7 +1217,7 @@ function loadMapLibre(){
     const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min.js';s.onload=()=>res();s.onerror=()=>{_mlP=null;rej(Error('map'))};document.head.appendChild(s)});
   return _mlP;
 }
-const LM_STYLES=[['plain','Plain'],['topo','Map'],['sat','Satellite']];
+const LM_STYLES=[['topo','Map'],['sat','Satellite']];
 function lmAllPts(c){return [...(c.geo.polys||[]).flatMap(p=>p.pts),...(c.geo.points||[]).map(p=>[p.lng,p.lat]),...c.stands.filter(s=>s.lat!=null).map(s=>[s.lng,s.lat]),...(c.geo.lines||[]).filter(l=>l.src!=='usgs').flatMap(l=>l.pts)]}
 function lmBounds(c,pad=0){const P=lmAllPts(c);if(!P.length)return null;let w=Math.min(...P.map(p=>p[0])),e=Math.max(...P.map(p=>p[0])),s=Math.min(...P.map(p=>p[1])),n=Math.max(...P.map(p=>p[1]));
   const dx=Math.max(e-w,.002)*pad,dy=Math.max(n-s,.002)*pad;return [[w-dx,s-dy],[e+dx,n+dy]]}
@@ -1249,7 +1235,7 @@ async function initLiveMap(c){
   try{await loadMapLibre()}catch(e){el.innerHTML='<div class="lmload">The map couldn\'t load. Check your connection and reopen this page.</div>';return}
   if(!el.isConnected)return;
   const cs=getComputedStyle(document.documentElement),cv=k=>cs.getPropertyValue(k).trim();
-  const st=UI.mapStyle||'plain',sat=st==='sat',dark=document.documentElement.dataset.theme==='dark'||(!document.documentElement.dataset.theme&&matchMedia('(prefers-color-scheme: dark)').matches);
+  const st=UI.mapStyle||'topo',sat=st==='sat',dark=document.documentElement.dataset.theme==='dark'||(!document.documentElement.dataset.theme&&matchMedia('(prefers-color-scheme: dark)').matches);
   const D=lmData(c),b=lmBounds(c,.08);
   const lineCap={'line-cap':'round','line-join':'round'};
   const map=new maplibregl.Map({container:el,attributionControl:false,maxZoom:19.5,dragRotate:false,pitchWithRotate:false,
@@ -1277,12 +1263,17 @@ async function initLiveMap(c){
   map.touchZoomRotate.disableRotation();
   map.on('error',e=>{if(e&&(e.sourceId==='sat'||e.sourceId==='topo')&&!UI.tilesBlocked){UI.tilesBlocked=true;const n=$('#tilenote');if(n)n.hidden=false}});
   map.on('moveend',()=>{UI.mapView={center:map.getCenter().toArray(),zoom:map.getZoom()}});
-  map.on('load',()=>{lmMarkers(c);if(UI.tilesBlocked&&st!=='plain'){const n=$('#tilenote');if(n)n.hidden=false}lmApplyLayers();
+  map.on('load',()=>{lmMarkers(c);if(UI.tilesBlocked){const n=$('#tilenote');if(n)n.hidden=false}lmApplyLayers();
     if(!RM()){const seq=[[0,4,3],[.5,4,2.5],[1,4,2],[1.5,4,1.5],[2,4,1],[2.5,4,.5],[3,4,0],[0,.5,3,3.5],[0,1,3,3],[0,1.5,3,2.5],[0,2,3,2],[0,2.5,3,1.5],[0,3,3,1],[0,3.5,3,.5]];let i=0,last=0;
       const step=t=>{if(!LM||LM.map!==map)return;if(t-last>90){last=t;i=(i+1)%seq.length;try{map.setPaintProperty('water-flow','line-dasharray',seq[i])}catch(e){return}}requestAnimationFrame(step)};requestAnimationFrame(step)}});
   map.on('mouseenter','hit',()=>{if(!UI.trace&&!UI.setCamp)map.getCanvas().style.cursor='pointer'});map.on('mouseleave','hit',()=>{map.getCanvas().style.cursor=''});
   map.on('click',e=>{
     if(UI.trace){UI.trace.pts.push([+e.lngLat.lng.toFixed(6),+e.lngLat.lat.toFixed(6)]);lmRefresh(c);lmTraceBar();return}
+    if(UI.addStand){UI.addStand=false;lmTraceBar();const lat=+e.lngLat.lat.toFixed(6),lng=+e.lngLat.lng.toFixed(6);
+      openDialog('New stand',`${fld('name','Stand name','','text','required maxlength="60"')}<div class="f2"><div>${sel('tier','Tier',[['Unrated','Not rated yet'],...TIERS.map(t=>[t,t])],'Unrated')}</div><div>${sel('type','Type',STYPES,'Box blind')}</div></div><p class="hint">You'll rate its winds next.</p>`,
+        {submit:'Add stand',onSubmit:v=>{if(!v.name.trim())throw Error('Name the stand.');const cp=campPt(c);
+          const ns={id:newId('s'),name:v.name.trim(),tier:v.tier,type:v.type,wind:Object.fromEntries(DIRS.map(d=>[d,0])),travel:0,lat,lng,coords:`${lat}, ${lng}`,crossing:cp?crossesCreek(c.geo,cp,{lat,lng}):false,distMi:cp?+distMi(cp,{lat,lng}).toFixed(2):null,route:'',link:'',feederId:null,cameraId:null,plotId:null,notes:'',condition:'Good',x:500,y:320,src:'user',needsWind:true};
+          c.stands.push(ns);syncStandXY(c);save();dlg.close();lmMarkers(c);toast('Stand added');setTimeout(()=>standDialog(c,ns),300);return false}});return}
     if(UI.setCamp){UI.setCamp=false;const p={name:'Camp',kind:'camp',lat:+e.lngLat.lat.toFixed(6),lng:+e.lngLat.lng.toFixed(6)};c.geo.points=(c.geo.points||[]).filter(x=>x.kind!=='camp');c.geo.points.push(p);
       const ok=recomputeCrossings(c);c.stands.filter(s=>s.lat!=null).forEach(s=>s.distMi=+distMi(p,s).toFixed(2));save();lmTraceBar();lmMarkers(c);toast(ok?'Camp set — creek-crossing flags and distances updated':'Camp set');return}
     const f=map.queryRenderedFeatures([[e.point.x-8,e.point.y-8],[e.point.x+8,e.point.y+8]],{layers:['hit']})[0];if(!f)return;
@@ -1295,15 +1286,20 @@ function lmMarkers(c){
   if(!LM)return;LM.markers.forEach(m=>m.remove());LM.markers=[];const map=LM.map;
   const ns=nextSession(c);const R=rankStands(c,ns.ymd,ns.ses,wxFor(c));const by={};R.all.forEach(x=>by[x.stand.id]=x);
   const add=(el,ll,cls)=>{el.classList.add('lmk',cls);const m=new maplibregl.Marker({element:el,anchor:'bottom'}).setLngLat(ll).addTo(map);LM.markers.push(m);return m};
+  const hasWind=R.hrs.length>0;
   c.stands.filter(s=>s.lat!=null).forEach((s,i)=>{const x=by[s.id];const state=x&&x.excluded?(x.resv?'res':'out'):'';
-    const el=document.createElement('button');el.type='button';el.className=`mst t${esc(s.tier)} ${state}`;el.style.animationDelay=Math.min(i,20)*30+'ms';el.setAttribute('aria-label',s.name);
+    const glow=!hasWind||!x||x.excluded?'':x.windAvg>=2.5?'g3':x.windAvg>=1.5?'g2':'g0';
+    const el=document.createElement('button');el.type='button';el.className=`mst t${esc(s.tier)} ${state} ${glow} ${UI.editStands?'drag':''}`;el.style.animationDelay=Math.min(i,20)*30+'ms';el.setAttribute('aria-label',s.name);
     el.innerHTML=`<span class="ml">${esc(s.name)}</span><i></i>`;
-    el.addEventListener('click',ev=>{ev.stopPropagation();if(UI.trace||UI.setCamp)return;
+    el.addEventListener('click',ev=>{ev.stopPropagation();if(UI.trace||UI.setCamp||UI.addStand)return;
+      if(UI.editStands){new maplibregl.Popup({offset:26,maxWidth:'260px',className:'lmpop'}).setLngLat([s.lng,s.lat]).setHTML(`<b style="font-size:17px">${esc(s.name)}</b><div class="sm mut">Drag the pin to move it.</div><div class="lmkinds"><button class="btn" data-act="editStand" data-id="${esc(s.id)}">${I.edit}Edit</button><button class="btn danger" data-act="delStand" data-id="${esc(s.id)}">Delete</button></div>`).addTo(map);return}
       new maplibregl.Popup({offset:26,maxWidth:'270px',className:'lmpop'}).setLngLat([s.lng,s.lat]).setHTML(`<b style="font-size:17px">${esc(s.name)}</b>
        <div class="sm mut">Tier ${esc(s.tier)} · ${esc(s.type)}${s.distMi!=null?` · ${s.distMi} mi from camp`:''}${s.crossing?' · crosses creek':''}</div>
        ${x?(x.excluded?`<div class="sm" style="color:var(--bad);margin-top:4px">${esc(x.excluded)}</div>`:x.fit!=null?`<div class="sm" style="margin-top:4px"><b>${x.fit}</b>/100 fit ${esc(sesLabel(c,ns.ymd,ns.ses).toLowerCase())}</div>`:''):''}
        <div class="lmkinds"><a class="btn pri" href="#stand-${esc(s.id)}">Open stand</a><a class="btn" href="${gmapsTo(s.lat,s.lng)}" target="_blank" rel="noopener">Directions</a></div>`).addTo(map)});
-    add(el,[s.lng,s.lat],'k-stand')});
+    const mk=add(el,[s.lng,s.lat],'k-stand');
+    if(UI.editStands){mk.setDraggable(true);mk.on('dragend',()=>{const ll=mk.getLngLat();s.lat=+ll.lat.toFixed(6);s.lng=+ll.lng.toFixed(6);s.coords=`${s.lat}, ${s.lng}`;s.edited=true;
+      const cp=campPt(c);if(cp){s.distMi=+distMi(cp,s).toFixed(2);s.crossing=crossesCreek(c.geo,cp,s)}syncStandXY(c);save();toast(`${s.name} moved`)})}});
   c.cameras.filter(k=>k.lat!=null).forEach(k=>{const el=document.createElement('button');el.type='button';el.className='mcam';el.setAttribute('aria-label',k.name);el.innerHTML=I.cam;
     el.addEventListener('click',ev=>{ev.stopPropagation();new maplibregl.Popup({offset:16,className:'lmpop'}).setLngLat([k.lng,k.lat]).setHTML(`<b>${esc(k.name)}</b><div class="sm mut">${esc(k.model||'Tactacam')}</div><div class="lmkinds"><a class="btn" href="#cameras">Cameras</a></div>`).addTo(map)});
     add(el,[k.lng,k.lat],'k-cam')});
@@ -1314,6 +1310,8 @@ function lmApplyLayers(){if(!LM)return;const L=UI.layers;const vis=(ids,on)=>ids
   vis(['water-c','water','water-flow'],L.creek!==false);vis(['trail','road'],L.routes!==false);
   LM.el.closest('.lmwrap')?.classList.toggle('no-stands',L.stands===false);LM.el.closest('.lmwrap')?.classList.toggle('no-cams',L.cameras===false)}
 function lmTraceBar(){const b=$('#tracebar');if(!b)return;const T=UI.trace;
+  if(UI.addStand){b.hidden=false;b.innerHTML=`<span class="grow"><b>Tap where the new stand is.</b></span><button class="btn" data-act="mlCancel">Cancel</button>`;return}
+  if(UI.editStands){b.hidden=false;b.innerHTML=`<span class="grow"><b>Drag a stand to move it.</b> Tap one to delete or edit it.</span><button class="btn cu" data-act="mlEditStands">Done</button>`;return}
   if(UI.setCamp){b.hidden=false;b.innerHTML=`<span class="grow"><b>Tap where camp is.</b> Used for the creek-crossing check and distances.</span><button class="btn" data-act="mlCancel">Cancel</button>`;return}
   if(!T){b.hidden=true;return}b.hidden=false;
   b.innerHTML=`<span class="grow"><b>Tap along the ${esc(T.kind==='creek'?'creek':T.kind)}</b> · ${T.pts.length} point${T.pts.length===1?'':'s'}</span><button class="btn" data-act="mlUndo" ${T.pts.length?'':'disabled'}>Undo</button><button class="btn cu" data-act="mlDone" ${T.pts.length>1?'':'disabled'}>Done</button><button class="btn ghost" data-act="mlCancel">Cancel</button>`}
@@ -1339,6 +1337,216 @@ async function findCreeks(c){
     <ol class="steps"><li><a href="${esc(url)}" target="_blank" rel="noopener"><b>Open the USGS stream map for your property</b></a> — your browser shows or downloads a file of map data.</li>
     <li>Save it (it's a .json / .geojson file), then come back and use <b>Import again / add pins</b> to bring it in. The streams come in marked as creeks.</li></ol>
     <p class="hint">The data comes from the USGS National Hydrography Dataset — the same streams Google shows on its map.</p>`)}
+}
+
+/* ================= v0.12: simpler nav, first-run setup, bulk stand import, live NWS forecast, map editing, month calendar ================= */
+
+/* ---------- navigation: five tabs, everything else inside them ---------- */
+const GROUPS=[
+  {k:'home',label:'Home',ic:I.home,routes:['home'],subs:[]},
+  {k:'stands',label:'Stands',ic:I.pick,routes:['pick','stands','stand','draw','plans'],subs:[['pick','Pick my stand'],['stands','All stands'],['draw','Stand draw']]},
+  {k:'wildlife',label:'Wildlife',ic:I.wild,routes:['wildlife','cameras','journal'],subs:[['wildlife','Deer activity'],['cameras','Cameras'],['journal','Sightings log']]},
+  {k:'property',label:'Property',ic:I.map,routes:['map','feeders','creek'],subs:[['map','Map'],['feeders','Feeders'],['creek','Creek crossing']]},
+  {k:'camp',label:'Camp',ic:I.users,routes:['calendar','projects','kills','wanted','fame','history','families','settings','manage','sources','more'],subs:[['calendar','Calendar'],['kills','Kills'],['wanted','Wanted'],['fame','Hall of Fame'],['history','History'],['families','Members'],['settings','Settings']]},
+];
+const groupOf=r=>GROUPS.find(g=>g.routes.includes(r))||GROUPS[0];
+function themeIsDark(){const t=STORE.prefs.theme;return t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches)}
+function shell(route,inner){
+  const c=camp();const r=route.split('-')[0];const g=groupOf(r);
+  const sub=g.subs.length?`<nav class="subnav" aria-label="${esc(g.label)}">${g.subs.map(([k,l])=>`<a href="#${k}" ${k===r||(k==='stands'&&r==='stand')||(k==='wanted'&&r==='wanted')||(k==='calendar'&&r==='projects')||(k==='settings'&&(r==='manage'||r==='sources'))?'aria-current="page"':''}>${esc(l)}</a>`).join('')}</nav>`:'';
+  return `<header class="top"><div class="topin"><a class="mark" href="#home" aria-label="BuckBase home">${logo()}<span>Buck<b>Base</b></span></a>
+    <button class="themebtn" data-act="themeFlip" aria-label="Switch to ${themeIsDark()?'light':'dark'} mode" title="${themeIsDark()?'Light':'Dark'} mode">${themeIsDark()?I.sun:I.moon}</button>
+    <button class="campsw" data-act="go" data-h="camps" aria-label="Switch camp, current: ${esc(c.name)}">${I.map}<span>${esc(c.name)}</span></button></div></header>
+  <div class="shell"><nav class="rail" aria-label="Main">${GROUPS.map(x=>`<a href="#${x.subs[0]?.[0]||x.k}" ${x===g?'aria-current="page"':''}>${x.ic}${x.label}</a>${x===g&&x.subs.length?`<div class="railsub">${x.subs.map(([k,l])=>`<a href="#${k}" ${k===r?'aria-current="page"':''}>${esc(l)}</a>`).join('')}</div>`:''}`).join('')}</nav>
+  <main id="main" tabindex="-1">${sub}${inner}<p class="foot">BuckBase v0.12</p></main></div>
+  <nav class="tabbar" aria-label="Main">${GROUPS.map(x=>`<a href="#${x.subs[0]?.[0]||x.k}" class="${x.k==='stands'?'pick':''}" ${x===g?'aria-current="page"':''}>${x.ic}<span>${x.label}</span></a>`).join('')}</nav>`;
+}
+
+/* ---------- live forecast: National Weather Service hourly (public domain, US) ---------- */
+const CARD16={N:0,NNE:22.5,NE:45,ENE:67.5,E:90,ESE:112.5,SE:135,SSE:157.5,S:180,SSW:202.5,SW:225,WSW:247.5,W:270,WNW:292.5,NW:315,NNW:337.5};
+let _fcBusy=false;
+async function loadForecast(c,force){
+  if(!c||c.demo||_fcBusy||c.lat==null)return;
+  if(!force&&c.fc&&Date.now()-c.fc.at<45*MIN&&Math.abs((c.fc.lat||0)-c.lat)<.01)return;
+  _fcBusy=true;
+  try{
+    const pt=await (await fetch(`https://api.weather.gov/points/${(+c.lat).toFixed(4)},${(+c.lon).toFixed(4)}`)).json();
+    const url=pt&&pt.properties&&pt.properties.forecastHourly;if(!url)throw Error('no grid');
+    const j=await (await fetch(url)).json();const ps=(j.properties&&j.properties.periods)||[];
+    const hours=ps.map(p=>{const sp=String(p.windSpeed||'').match(/\d+/g)||[0];const s=Math.round(sp.map(Number).reduce((a,b)=>a+b,0)/sp.length);
+      return {t:Date.parse(p.startTime),dir:CARD16[p.windDirection]??0,spd:s,gust:Math.max(...sp.map(Number)),tempF:p.temperature,pop:p.probabilityOfPrecipitation?.value??0,sky:p.shortForecast,presHpa:null,src:'nws'}}).filter(h=>!isNaN(h.t));
+    if(hours.length){c.fc={at:Date.now(),updated:Date.parse(j.properties.updateTime||j.properties.generatedAt)||Date.now(),hours,lat:c.lat,office:pt.properties.gridId};save();render()}
+  }catch(e){c.fcErr=Date.now()}finally{_fcBusy=false}
+}
+const wxFor=c=>c.demo&&UI.wx.mode==='demo'?{mode:'demo'}:(!c.demo&&c.fc&&UI.wx.mode!=='manual')?{mode:'live'}:{...UI.wx,mode:'manual'};
+function wxChip(c){const m=wxFor(c).mode;return m==='demo'?prov('fcst'):m==='live'?prov('comp',`NWS forecast · ${fAgo(c.fc.updated||c.fc.at)}`):prov('manual')}
+
+/* ---------- first-run setup ---------- */
+function setupState(c){
+  return [{k:'property',done:hasGeo(c),t:'Put your property on the map',d:'Import your Google Earth file — stands, property line, trails.'},
+    {k:'winds',done:c.stands.length>0&&!c.stands.some(s=>s.needsWind)&&c.stands.some(s=>DIRS.some(d=>s.wind[d])),t:'Rate your stands',d:'Tier (S to F) and the winds each stand is good on — paste a list, all at once.'},
+    {k:'cameras',done:c.cameras.length>0||(!!TACSYNC&&STORE.tacCamp===c.id),t:'Add your cameras',d:'Tactacam photos and camera health.'},
+    {k:'invite',done:c.members.length>1||(c.invites||[]).length>0,t:'Invite your camp',d:'Send a text link to everyone who hunts with you.'}];
+}
+function vSetup(){
+  const c=camp();const st=setupState(c);const step=UI.setupStep||st.find(x=>!x.done)?.k||'done';
+  const dots=`<ol class="setdots">${st.map((x,i)=>`<li class="${x.done?'done':''} ${x.k===step?'cur':''}"><button data-act="setupGo" data-k="${x.k}" aria-label="Step ${i+1}: ${esc(x.t)}">${x.done?'✓':i+1}</button><span>${esc(x.t)}</span></li>`).join('')}</ol>`;
+  let body='';
+  if(step==='property')body=`<h2>Put ${esc(c.name)} on the map</h2>
+    <p class="mut" style="margin:8px 0 14px">Your stands are already in Google Earth, so we'll bring them straight in — no typing coordinates.</p>
+    <ol class="steps big"><li>On a computer, open <b>earth.google.com</b> and find your camp's project.</li><li>Click the <b>⋮</b> next to the project → <b>Export as KML file</b>.</li><li>Tap the button below and pick that file.</li></ol>
+    <button class="btn big cu" data-act="importMap">${I.map}Choose my Google Earth file</button>`;
+  else if(step==='winds')body=`<h2>Rate your stands</h2>
+    <p class="mut" style="margin:8px 0 14px">Give each stand a tier and the winds it hunts well on. If you already have a list — a note, a spreadsheet, a PDF — paste or upload it and BuckBase sorts it out.</p>
+    <div class="example">Big Oak — S — box blind — NW, N<br>Pipeline — B — ladder — faces NE<br>Creek Bottom — A — W, NW, not E</div>
+    <button class="btn big cu" data-act="bulkStands" style="margin-top:14px">${I.edit}Paste or upload my list</button>
+    <p class="hint" style="margin-top:10px">${c.stands.length} stand${c.stands.length===1?'':'s'} in this camp${c.stands.filter(s=>s.needsWind).length?` · ${c.stands.filter(s=>s.needsWind).length} still need winds`:''}.</p>`;
+  else if(step==='cameras')body=`<h2>Your cameras</h2>
+    <p class="mut" style="margin:8px 0 14px">${TACSYNC?`Tactacam is syncing — ${TACSYNC.cameras.length} cameras found.`:'Add your Tactacam cameras by name and which stand each one watches. Automatic photo sync gets switched on by whoever runs your BuckBase site.'}</p>
+    ${TACSYNC&&STORE.tacCamp!==c.id?`<button class="btn big cu" data-act="tacUseCamp">Use Tactacam photos in ${esc(c.name)}</button>`:`<button class="btn big cu" data-act="editCam" data-id="">${I.plus}Add a camera</button>`}
+    ${c.cameras.length?`<div class="list" style="margin-top:12px">${c.cameras.map(k=>`<div class="li"><b class="grow">${esc(k.name)}</b><span class="sm mut">${esc(standById(c,k.standId)?.name||'')}</span></div>`).join('')}</div>`:''}`;
+  else if(step==='invite')body=`<h2>Invite your camp</h2>
+    <p class="mut" style="margin:8px 0 14px">Send a link by text. They tap it, type their name, and they're in — you can put them in their family as you go.</p>
+    <button class="btn big cu" data-act="invite">${I.chat}Invite by text</button>`;
+  else body=`<h2>You're set up</h2><p class="mut" style="margin:8px 0 14px">Head home to pick a stand.</p><a class="btn big cu" href="#home" data-act="setupFinish">Go to ${esc(c.name)}</a>`;
+  const idx=st.findIndex(x=>x.k===step);
+  return shell('setup',`<div class="setup"><p class="eyebrow-s">Setting up ${esc(c.name)}</p>${dots}<section class="card setcard">${body}</section>
+   ${step!=='done'?`<div class="row sp" style="margin-top:12px"><button class="btn ghost" data-act="setupGo" data-k="${idx>0?st[idx-1].k:step}" ${idx<=0?'disabled':''}>${I.back}Back</button><button class="btn" data-act="setupGo" data-k="${st[idx+1]?.k||'done'}">${st[idx].done?'Next':'Skip for now'}${I.chev}</button></div>`:''}</div>`);
+}
+function homeSetup(c){
+  if(c.demo||c.setupHidden)return '';const st=setupState(c);const n=st.filter(x=>x.done).length;if(n===st.length)return '';
+  return `<section class="card setupcard"><div class="row sp nw"><div><h2>Finish setting up</h2><p class="sm mut">${n} of ${st.length} done</p></div><button class="btn ghost" data-act="setupHide" aria-label="Hide setup checklist">${I.close}</button></div>
+   <div class="meter"><i style="width:${100*n/st.length}%"></i></div>
+   <div class="list" style="margin-top:10px">${st.map(x=>`<a class="li" href="#setup" data-act="setupGo" data-k="${x.k}"><span class="sdot ${x.done?'on':''}">${x.done?SI.ok:''}</span><div class="grow"><b>${esc(x.t)}</b><div class="sm mut">${esc(x.d)}</div></div><span class="chev">${I.chev}</span></a>`).join('')}</div></section>`;
+}
+
+/* ---------- bulk stand tiers & winds ---------- */
+const DWORDS={north:'N',northeast:'NE',east:'E',southeast:'SE',south:'S',southwest:'SW',west:'W',northwest:'NW'};
+const STYPES=['Box blind','Ladder stand','Tree stand','Lock-on','Ground blind','Tripod','Other'];
+function guessType(s){s=s.toLowerCase();return /box/.test(s)?'Box blind':/ladder/.test(s)?'Ladder stand':/lock|hang/.test(s)?'Lock-on':/ground|pop.?up/.test(s)?'Ground blind':/tripod|tower/.test(s)?'Tripod':/tree|climb/.test(s)?'Tree stand':''}
+function windsFrom(list,mode){
+  const w=Object.fromEntries(DIRS.map(d=>[d,0]));
+  if(mode==='faces'){const f=list.good[0];if(f){const i=DIRS.indexOf(f);DIRS.forEach((d,j)=>{const k=Math.min((j-i+8)%8,(i-j+8)%8);w[d]=k===0?3:k===1?2:k===2?1:0})}}
+  else{for(const d of list.good){const i=DIRS.indexOf(d);w[d]=3;for(const o of[-1,1]){const n=DIRS[(i+o+8)%8];w[n]=Math.max(w[n],2)}for(const o of[-2,2]){const n=DIRS[(i+o+8)%8];w[n]=Math.max(w[n],1)}}}
+  for(const d of list.bad)w[d]=0;return w;
+}
+function parseStandLine(line,opt){
+  let s=' '+line.replace(/[–—|;]/g,' - ').replace(/\s+/g,' ')+' ';
+  s=s.replace(/north\s*-?\s*east/gi,'northeast').replace(/north\s*-?\s*west/gi,'northwest').replace(/south\s*-?\s*east/gi,'southeast').replace(/south\s*-?\s*west/gi,'southwest');
+  const low=s.toLowerCase();
+  // where the "data" starts: first tier / number / direction / type token
+  const re=/(\s|^)(tier\s*[sabcdf][+-]?|[sabcdf][+-]?\s*-?\s*tier|[abcdf][+-]?(?=\s)|[1-5](?:\/5)?(?=\s|\.|,)|n|ne|e|se|s|sw|w|nw|north|northeast|east|southeast|south|southwest|west|northwest|box|ladder|lock-?on|hang-?on|ground|tripod|tower|tree|faces?|facing|good|best|bad|avoid|not)(?=[\s,.:]|$)/i;
+  const m=low.slice(1).search(re);
+  let name=(m>0?s.slice(1,m+1):s).replace(/[-:,.\s]+$/,'').replace(/^[-:,.\s\d)]+(?=\D)/,'').trim();
+  if(!name)return null;
+  const rest=' '+(m>0?low.slice(m+1):'')+' ';
+  let tier='';const tm=rest.match(/tier\s*([sabcdf])|\b([sabcdf])\s*-?\s*tier|\s([abcdf])[+-]?(?=[\s,.])/i);if(tm)tier=(tm[1]||tm[2]||tm[3]).toUpperCase();
+  if(!tier){const nm=rest.match(/\s([1-5])(?:\/5)?(?=[\s,.]|$)/);if(nm){const n=+nm[1];tier=opt.oneBest?['S','A','B','C','D'][n-1]:['D','C','B','A','S'][n-1]}}
+  const type=guessType(rest);
+  const faces=/\bfac(e|es|ing)\b/.test(rest);
+  const [goodPart,badPart]=rest.split(/\b(?:avoid|bad|not|never|no)\b/);
+  const dirs=str=>[...str.matchAll(/(?:^|[\s,/])(northeast|northwest|southeast|southwest|north|south|east|west|ne|nw|se|sw|n|e|s|w)(?=[\s,/.]|$)/g)].map(x=>DWORDS[x[1]]||x[1].toUpperCase()).filter(d=>DIRS.includes(d));
+  let good=dirs(goodPart||''),bad=dirs(badPart||'');
+  // a lone "S" right after the name is usually the tier, not south
+  if(!tier&&/^\s*s\s*[-,]?\s/.test(rest)&&good[0]==='S'){tier='S';good=good.slice(1)}
+  return {name,tier,type,good:[...new Set(good)],bad:[...new Set(bad)],mode:faces||opt.mode==='faces'?'faces':'winds',raw:line.trim()};
+}
+let PDFP=null;
+function loadPdfJs(){if(window.pdfjsLib)return Promise.resolve();if(PDFP)return PDFP;
+  const add=src=>new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s)});
+  PDFP=add('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js').then(()=>add('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'));return PDFP}
+async function pdfText(file){await loadPdfJs();const doc=await pdfjsLib.getDocument({data:await file.arrayBuffer(),disableWorker:true}).promise;let out='';
+  for(let i=1;i<=doc.numPages;i++){const pg=await doc.getPage(i);const tc=await pg.getTextContent();let lastY=null;for(const it of tc.items){const y=Math.round(it.transform[5]);if(lastY!==null&&Math.abs(y-lastY)>3)out+='\n';else if(lastY!==null)out+=' ';out+=it.str;lastY=y}out+='\n'}return out}
+let BULK=null;
+function bulkDialog(c){
+  openDialog('Rate your stands — all at once',`
+   <p class="mut" style="margin-top:12px">One stand per line. Put the name first, then anything you know: tier, stand type, winds. Write it however you normally would.</p>
+   <div class="example">Big Oak — S — box blind — NW, N<br>Pipeline — B — ladder — faces NE<br>Creek Bottom 2 west northwest not east<br>Hilltop, 1, tree stand, SW</div>
+   <label for="bk">Your list</label><textarea id="bk" rows="8" placeholder="Paste your stands here">${esc(BULK?.text||'')}</textarea>
+   <label for="bkf">Or upload a file</label><input id="bkf" type="file" accept=".txt,.csv,.pdf,text/plain,text/csv,application/pdf">
+   <label>If your list uses numbers (1–5)</label><div class="seg" role="group"><button type="button" data-act="bkOpt" data-k="oneBest" data-v="1" aria-pressed="${BULK?.oneBest!==false}">1 is the best</button><button type="button" data-act="bkOpt" data-k="oneBest" data-v="0" aria-pressed="${BULK?.oneBest===false}">5 is the best</button></div>
+   <label>The directions in your list are</label><div class="seg" role="group"><button type="button" data-act="bkOpt" data-k="mode" data-v="winds" aria-pressed="${(BULK?.mode||'winds')==='winds'}">Winds that work</button><button type="button" data-act="bkOpt" data-k="mode" data-v="faces" aria-pressed="${BULK?.mode==='faces'}">Way the stand faces</button></div>
+   <p class="hint">"Faces NE" means you're looking northeast, so a wind from the northeast (in your face) is best and a wind from behind is worst.</p>
+   <p class="hint">Have it on paper or in a photo? Type it in above, or send the photo to Claude in chat to type it up for you.</p>`,
+   {submit:'Read my list',onSubmit:()=>{
+     const f=$('#bkf').files[0];BULK={...(BULK||{}),text:$('#bk').value};
+     (async()=>{try{let text=BULK.text;if(f){text=f.name.toLowerCase().endsWith('.pdf')?await pdfText(f):await f.text();BULK.text=text}
+       const opt={oneBest:BULK.oneBest!==false,mode:BULK.mode||'winds'};
+       const lines=text.split(/\r?\n/).map(l=>l.trim()).filter(l=>l&&!/^(stand|name)\b.*\b(tier|wind|rating)/i.test(l));
+       const rows=lines.map(l=>parseStandLine(l.replace(/,(?=\S)/g,', '),opt)).filter(Boolean).filter(r=>r.tier||r.good.length||r.type||r.bad.length);
+       if(!rows.length)throw Error('Couldn\'t find any stands with a tier, type or wind in that. Check the example above.');
+       rows.forEach(r=>{const m=matchStand(c,r.name);r.match=m?m.id:'new'});BULK.rows=rows;dlg.close();bulkPreview(c)}
+       catch(e){openDialog('Couldn\'t read that',`<p style="margin-top:12px">${esc(e.message||'That file could not be read.')}</p>`)}})();return false}});
+}
+function bulkPreview(c){
+  const rows=BULK.rows;const nNew=rows.filter(r=>r.match==='new').length;
+  openDialog(`Check ${rows.length} stand${rows.length===1?'':'s'}`,`
+   <p class="mut" style="margin-top:12px">${rows.length-nNew} matched to stands you have${nNew?`, ${nNew} new (they'll need a spot on the map)`:''}. Fix anything that's off.</p>
+   ${rows.map((r,i)=>{const w=windsFrom(r,r.mode);return `<div class="bkrow"><div class="row sp nw"><b>${esc(r.name)}</b>${miniRose({wind:w},44)}</div>
+     <div class="sm mut">“${esc(r.raw)}”</div>
+     <div class="f3" style="margin-top:6px"><div><select data-bk="${i}" data-k="match" aria-label="Which stand">${[['new','➕ New stand'],...c.stands.map(s=>[s.id,s.name])].map(([v,t])=>`<option value="${esc(v)}" ${r.match===v?'selected':''}>${esc(t)}</option>`).join('')}</select></div>
+      <div><select data-bk="${i}" data-k="tier" aria-label="Tier"><option value="">Tier —</option>${TIERS.map(t=>`<option ${r.tier===t?'selected':''}>${t}</option>`).join('')}</select></div>
+      <div><select data-bk="${i}" data-k="type" aria-label="Stand type"><option value="">Type —</option>${STYPES.map(t=>`<option ${r.type===t?'selected':''}>${t}</option>`).join('')}</select></div></div>
+     <div class="sm" style="margin-top:4px">${r.good.length?`${r.mode==='faces'?'Faces':'Good on'} <b>${r.good.join(', ')}</b>`:'<span class="mut">No winds found</span>'}${r.bad.length?` · avoid <b>${r.bad.join(', ')}</b>`:''}</div></div>`}).join('')}`,
+   {submit:`Save ${rows.length} stand${rows.length===1?'':'s'}`,onSubmit:()=>{
+     let up=0,add=0;
+     for(const r of rows){const w=r.good.length||r.bad.length?windsFrom(r,r.mode):null;
+       let s=r.match!=='new'&&standById(c,r.match);
+       if(!s){s={id:newId('s'),name:r.name,tier:'Unrated',type:'Box blind',wind:Object.fromEntries(DIRS.map(d=>[d,0])),travel:0,crossing:false,route:'',coords:'',link:'',feederId:null,cameraId:null,plotId:null,notes:'',condition:'Good',x:500,y:320,src:'user'};c.stands.push(s);add++}else up++;
+       if(r.tier)s.tier=r.tier;if(r.type)s.type=r.type;if(w){s.wind=w;s.needsWind=false}s.edited=true}
+     BULK=null;toast(`${up} updated${add?`, ${add} added`:''}`);setTimeout(()=>burst(),150);
+   }});
+}
+
+/* ---------- quick "log a hunt" (no saved plan needed) ---------- */
+function quickCheckin(c){const ns=nextSession(c);const today=ymdOf(now(),c.tz);const ses=localHour(now(),c.tz)<12?'AM':'PM';
+  const mine=c.reservations.find(r=>r.ymd===today&&r.session===ses&&r.by===c.me);
+  checkinDialog(c,{id:'quick',ymd:today,session:ses,standIds:mine?[mine.standId]:[],quick:true})}
+
+/* ---------- month calendar ---------- */
+function vCalMonth(){
+  const c=camp();const today=ymdOf(now(),c.tz);const ym=UI.calMonth||today.slice(0,7);const [y,m]=ym.split('-').map(Number);
+  const first=new Date(Date.UTC(y,m-1,1)).getUTCDay(),n=new Date(Date.UTC(y,m,0)).getUTCDate();
+  const shift=k=>{const d=new Date(Date.UTC(y,m-1+k,1));return d.toISOString().slice(0,7)};
+  let cells='';for(let k=0;k<first;k++)cells+='<div class="mc empty"></div>';
+  const monthEvents=[];
+  for(let d=1;d<=n;d++){const ymd=`${ym}-${String(d).padStart(2,'0')}`;const di=dayInfo(c,ymd);
+    const bars=[...di.events.map(e=>`<span class="evbar ${e.kind==='work'?'work':'event'} ${e.status==='Suggested'?'sug':''}">${esc(e.name)}</span>`),...di.projects.map(p=>`<span class="evbar proj">${esc(p.title)}</span>`)].join('');
+    cells+=`<button class="mc ${di.top?'s-'+di.top:''} ${ymd===today?'today':''} ${ymd<today?'past':''}" data-act="day" data-y="${ymd}" aria-label="${esc(fDayLong(ymdDate(c,ymd),c.tz))}${di.seasons.length?': '+esc(di.seasons.map(e=>e.name).join(', ')):''}"><span class="dn">${d}</span>${bars}</button>`}
+  for(const e of c.events){if(e.start.slice(0,7)===ym||(e.end||e.start).slice(0,7)===ym||(e.start<ym+'-01'&&(e.end||e.start)>ym+'-31'))monthEvents.push(e)}
+  monthEvents.sort((a,b)=>a.start.localeCompare(b.start));
+  const openNow=c.events.filter(e=>e.kind==='season'&&DEER.includes(e.cat)&&inRange(today,e));
+  const label=fmtr('UTC',{month:'long',year:'numeric'}).format(new Date(Date.UTC(y,m-1,15)));
+  const projs=c.projects.filter(p=>p.status!=='Done').sort((a,b)=>(a.due||'9').localeCompare(b.due||'9'));
+  return shell('calendar',`<div class="calhead"><button class="btn" data-act="calM" data-m="${shift(-1)}" aria-label="Previous month">${I.back}</button><h1>${esc(label)}</h1><button class="btn" data-act="calM" data-m="${shift(1)}" aria-label="Next month">${I.chev}</button>
+   ${ym!==today.slice(0,7)?`<button class="btn ghost" data-act="calM" data-m="${today.slice(0,7)}">Today</button>`:''}<button class="btn ghost" data-act="calView" data-v="season">Whole season</button></div>
+  ${openNow.length?`<p style="margin:6px 0 10px"><b>Open today:</b> ${openNow.map(e=>esc(e.name)).join(' · ')}</p>`:''}
+  <div class="row" style="margin-bottom:12px"><button class="btn cu" data-act="addEvent" data-k="work">${I.plus}Suggest a date</button><button class="btn pri" data-act="addEvent" data-k="event" data-st="Expected">${I.plus}Add event</button></div>
+  <div class="mgridc"><div class="wdh">${'Sun Mon Tue Wed Thu Fri Sat'.split(' ').map(x=>`<span>${x}</span>`).join('')}</div><div class="mcells">${cells}</div></div>
+  <div class="lg" style="margin:12px 0"><span><i class="lgs gun"></i>Firearms open</span><span><i class="lgs prim"></i>Primitive</span><span><i class="lgs youth"></i>Youth</span><span><i class="lgs arch"></i>Archery</span><span><i class="lgb work"></i>Work day</span><span><i class="lgb event"></i>Camp event</span><span><i class="lgb sug"></i>Suggested</span></div>
+  <p class="sm mut">Dotted outline = a season is open. Solid bar = a date your camp set. Tap a day for details.</p>
+  <section class="sec"><div class="sech"><h2>This month</h2></div>${monthEvents.length?`<div class="list">${monthEvents.map(e=>`<div class="li evrow"><span class="when">${esc(fRange(c,e))}</span><div class="grow"><b>${esc(e.name)}</b> ${e.kind==='work'||e.kind==='event'?stat(e.status==='Expected'?'ok':'warn',e.status==='Expected'?'Set':'Suggested'):''}<div class="sm mut">${e.kind==='season'?esc(CATN[e.cat]||'Season'):e.kind==='work'?'Work day':'Camp event'}${e.note?' · '+esc(e.note):''}</div></div>${e.kind!=='season'&&e.status==='Suggested'&&can(c,'admin')?`<button class="btn" data-act="okEvent" data-id="${esc(e.id)}">Make it official</button>`:''}<button class="btn ghost" data-act="editEvent" data-id="${esc(e.id)}">Edit</button></div>`).join('')}</div>`:'<div class="empty">Nothing this month.</div>'}</section>
+  <section class="sec"><div class="sech"><h2>Projects · ${projs.length}</h2><a href="#projects">All projects</a></div>
+   <button class="btn cu" data-act="editProj" data-id="">${I.plus}Suggest a project</button>
+   <div class="list" style="margin-top:10px">${projs.slice(0,6).map(p=>`<a class="li" href="#projects"><div class="grow"><b>${esc(p.title)}</b><div class="sm mut">${esc(p.status)}${p.due?' · due '+esc(fDay(ymdDate(c,p.due),c.tz)):p.timeframe?' · '+esc(p.timeframe):''}${p.votes.length?` · +${p.votes.length}`:''}</div></div><span class="chev">${I.chev}</span></a>`).join('')||'<div class="empty">No open projects.</div>'}</div></section>`);
+}
+
+/* ---------- camp settings (replaces "Camp management") ---------- */
+function vSettings(){
+  const c=camp();
+  return shell('settings',`${head('Settings','')}
+  <div class="grid2">
+   <div class="card"><h2>${esc(c.name)}</h2><dl class="kv" style="margin-top:8px"><dt>Town</dt><dd>${esc(c.place||'—')}</dd><dt>Game</dt><dd>${esc((c.species||[]).join(', '))}</dd></dl><button class="btn" data-act="editCamp" style="margin-top:10px">${I.edit}Edit camp</button>
+    ${!c.demo?`<a class="btn ghost" href="#setup" style="margin-top:10px">Setup walkthrough</a>`:''}</div>
+   <div class="card"><h2>Appearance</h2><div class="seg" role="group" aria-label="Theme" style="margin-top:10px">${['system','light','dark'].map(t=>`<button data-act="theme" data-t="${t}" aria-pressed="${STORE.prefs.theme===t}">${t==='system'?'Match phone':t[0].toUpperCase()+t.slice(1)}</button>`).join('')}</div></div>
+   <div class="card"><h2>Stand type and wind</h2><p class="sm mut" style="margin-top:6px">When on, a box blind gets a little credit on a marginal wind and a ground blind a little less. Shown on every pick.</p>
+    <label class="check"><input type="checkbox" data-act="typeWind" ${c.typeWind!==false?'checked':''}>Use stand type in wind scoring</label></div>
+   <div class="card"><div class="row sp"><h2>Members · ${c.members.length}</h2><a class="btn ghost" href="#families">Members & families</a></div><button class="btn cu" data-act="invite" style="margin-top:10px">${I.chat}Invite by text</button></div>
+   <div class="card"><h2>Equipment</h2><div class="list" style="margin-top:8px">${c.equipment.map(e=>`<div class="li"><div class="grow"><b>${esc(e.name)}</b><div class="sm mut">${esc(e.notes||'')}${e.due?' · due '+esc(fDay(e.due,c.tz)):''}</div></div>${stat(e.status==='Good'?'ok':'warn',e.status)}</div>`).join('')||'<div class="empty">None.</div>'}</div></div>
+   <div class="card"><h2>Food plots</h2><div class="list" style="margin-top:8px">${c.plots.map(p=>`<div class="li"><div class="grow"><b>${esc(p.name)}</b><div class="sm mut">${p.acres} ac · ${esc(p.crop)}</div></div></div>`).join('')||'<div class="empty">None.</div>'}</div></div>
+   <div class="card"><h2>Your data</h2><div class="row" style="margin-top:10px"><button class="btn" data-act="copyJson">Copy all data</button>${c.demo?`<button class="btn danger" data-act="resetDemo">Reset sample camp</button>`:''}<a class="btn ghost" href="#sources">What's connected</a></div></div>
+   <div class="card"><h2>Account</h2><div class="row" style="margin-top:10px"><a class="btn" href="#camps">Switch camp</a><button class="btn ghost" data-act="signout">Sign out</button></div></div>
+  </div>`);
 }
 
 /* ============ DIALOGS ============ */
@@ -1405,7 +1613,7 @@ function checkinDetails(c,p,outcome){
      const r={id:newId('r'),kind:'sit',standId:v.stand,hunter:c.me,t:atLocal(p.ymd,p.session==='AM'?'06:00':'15:30',c.tz),session:p.session,outcome,deer:b+d,bucks:b,does:d,other:v['oth[]']||[],times:v['tm[]']||[],
        notes:v.notes||'',wx:ws?{dir:ws.dir,spd:ws.spd,src:c.demo&&UI.wx.mode==='demo'?'demo':'manual'}:null,src:'user'};
      if(outcome==='Harvested')r.harvest={species:v.sex,pts:v.hpts?+v.hpts:null,lb:v.hlb?+v.hlb:null,spread:null,detail:'',photos:ids};
-     c.records.unshift(r);p.done={outcome,standId:v.stand,at:now()};storePhotos(files,ids);if(outcome==='Harvested')setTimeout(()=>burst(),120);toast(outcome==='Harvested'?'Logged — it\'s on the Kills page':'Hunt logged');
+     c.records.unshift(r);if(!p.quick)p.done={outcome,standId:v.stand,at:now()};storePhotos(files,ids);if(outcome==='Harvested')setTimeout(()=>burst(),120);toast(outcome==='Harvested'?'Logged — it\'s on the Kills page':'Hunt logged');
    }});
 }
 function recordDialog(c,kind,standId){
@@ -1426,7 +1634,7 @@ function standDialog(c,s){
   const isNew=!s;s=s||{name:'',tier:'B',type:'Ladder',wind:Object.fromEntries(DIRS.map(d=>[d,0])),travel:10,crossing:false,route:'',coords:'',link:'',notes:'',condition:'Good',feederId:null,cameraId:null,plotId:null};
   openDialog(isNew?'Add stand':'Edit stand',`
    ${fld('name','Stand name',s.name,'text','required maxlength="60"')}
-   <div class="f2"><div>${sel('tier','Tier',[['A','A — best'],['B','B'],['C','C'],['Unrated','Unrated']],s.tier)}</div><div>${sel('type','Stand type',['Box blind','Ladder','Lock-on','Ground blind','Tripod','Other'],s.type)}</div></div>
+   <div class="f2"><div>${sel('tier','Tier',[['S','S — the best'],['A','A'],['B','B'],['C','C'],['D','D'],['F','F — rarely worth it'],['Unrated','Not rated']],s.tier)}</div><div>${sel('type','Stand type',[...new Set([...STYPES,s.type].filter(Boolean))],s.type)}</div></div>
    <label>Wind ratings</label><p class="hint" style="margin-top:0">Rate each wind direction (where it blows from) for this stand. Several can be "Best".</p>
    <div class="rategrid">${DIRS.map(d=>`<div><label for="w_${d}" style="margin:6px 0 4px">${d}</label><select id="w_${d}" name="w_${d}">${['Avoid','Poor','Good','Best'].map((l,i)=>`<option value="${i}" ${s.wind[d]===i?'selected':''}>${l}</option>`).join('')}</select></div>`).join('')}</div>
    <div class="f2"><div>${fld('travel','Travel from camp (min)',s.travel,'number','min="0" max="240" inputmode="numeric"')}</div><div>${sel('condition','Condition',['Good','Needs repair','Unsafe'],s.condition)}</div></div>
@@ -1478,13 +1686,13 @@ const A={
   go:el=>{location.hash=el.dataset.h},
   demoLogin:()=>{STORE.signedIn=true;save();location.hash='camps'},
   signout:()=>{STORE.signedIn=false;STORE.campId=null;save();location.hash='login'},
-  openCamp:(el,e)=>{e.preventDefault();STORE.campId=el.dataset.id;UI.homeKey=null;UI.pickYmd=null;UI.pickSes=null;UI.wx.mode=camp().demo?'demo':'manual';save();location.hash='home';render()},
-  createCamp:()=>openDialog('Create a camp',`${fld('name','Camp name','','text','required maxlength="60"')}${fld('place','Town / parish','')}<label>Game you hunt here</label><div class="chips">${['Buck','Doe','Hog','Bear','Turkey','Duck','Squirrel','Rabbit','Coyote'].map(k=>`<label><input type="checkbox" name="sp" data-multi value="${k}" ${['Buck','Doe','Hog'].includes(k)?'checked':''}>${k}</label>`).join('')}</div>${fld('spx','Anything else? (comma separated)','')}
-    <div class="f2"><div>${fld('lat','Latitude (optional)','','text','inputmode="decimal" placeholder="30.79"')}</div><div>${fld('lon','Longitude','','text','inputmode="decimal" placeholder="-91.38"')}</div></div>
-    <p class="hint">A nearby town coordinate is enough for sunrise/sunset. Leave blank to use St. Francisville. Property boundaries are imported later.</p>`,
-    {submit:'Create camp',onSubmit:v=>{if(!v.name.trim())throw Error('Name the camp.');const lat=v.lat?+v.lat:DEMO_GEO.lat,lon=v.lon?+v.lon:DEMO_GEO.lon;if(isNaN(lat)||isNaN(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw Error('Check the coordinates.');
-      const sp=[...(v['sp[]']||[]),...(v.spx||'').split(',').map(x=>x.trim()).filter(Boolean)];if(!sp.length)throw Error('Pick at least one animal.');
-      const id=newId('camp');STORE.camps.push({id,species:sp,projects:[],events:[],draws:[],deleted:[],families:[],wanted:[],invites:[],name:v.name.trim(),place:v.place,lat,lon,tz:Intl.DateTimeFormat().resolvedOptions().timeZone||'America/Chicago',demo:false,me:ME,role:'Admin',members:[{id:newId('m'),name:ME,role:'Admin',since:ymdOf(Date.now(),Intl.DateTimeFormat().resolvedOptions().timeZone||'America/Chicago'),familyId:''}],stands:[],feeders:[],cameras:[],plots:[],records:[],crossings:[],reservations:[],equipment:[],plans:[],shortlist:[],rules:''});if(TACSYNC&&!STORE.tacCamp){STORE.tacCamp=id;applyTacSync()}toast('Camp created');}}),
+  openCamp:(el,e)=>{e.preventDefault();STORE.campId=el.dataset.id;UI.homeKey=null;UI.pickYmd=null;UI.pickSes=null;UI.wx.mode=camp().demo?'demo':'live';save();location.hash='home';render()},
+  createCamp:()=>openDialog('Set up your camp',`${fld('name','What do you call your camp?','','text','required maxlength="60" placeholder="e.g. The Bluffs"')}${fld('place','Nearest town (optional)','','text','placeholder="St. Francisville"')}
+    <label>What do you hunt there?</label><div class="chips">${['Buck','Doe','Hog','Bear','Turkey','Duck','Squirrel','Rabbit','Coyote'].map(k=>`<label><input type="checkbox" name="sp" data-multi value="${k}" ${['Buck','Doe','Hog'].includes(k)?'checked':''}>${k}</label>`).join('')}</div>
+    <p class="hint">Next you'll bring in your property from Google Earth — that sets the map and the sunrise times automatically.</p>`,
+    {submit:'Next: my property',onSubmit:v=>{if(!v.name.trim())throw Error('Name the camp.');const sp=v['sp[]']||[];if(!sp.length)throw Error('Pick at least one animal.');
+      const id=newId('camp');STORE.camps.push({id,species:sp,projects:[],events:[...laArea6Seasons()],draws:[],deleted:[],families:[],wanted:[],invites:[],name:v.name.trim(),place:v.place,lat:DEMO_GEO.lat,lon:DEMO_GEO.lon,tz:Intl.DateTimeFormat().resolvedOptions().timeZone||'America/Chicago',demo:false,me:ME,role:'Admin',members:[{id:newId('m'),name:ME,role:'Admin',since:ymdOf(Date.now(),'America/Chicago'),familyId:''}],stands:[],feeders:[],cameras:[],plots:[],records:[],crossings:[],reservations:[],equipment:[],plans:[],shortlist:[],rules:''});
+      if(TACSYNC&&!STORE.tacCamp){STORE.tacCamp=id;applyTacSync()}STORE.campId=id;UI.setupStep='property';UI.wx.mode='live';dlg.close();save();location.hash='setup';render();return false}}),
   joinCamp:()=>openDialog('Join a camp',`${fld('code','Invite code','','text','autocomplete="off" placeholder="ABC-123" style="text-transform:uppercase;letter-spacing:.1em;font-weight:700"')}<p class="hint">It's in the text you were sent. Tapping the link in that text does the same thing.</p>`,
     {submit:'Continue',onSubmit:v=>{const k=(v.code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(k.length!==6)throw Error('Codes are 6 letters and numbers.');dlg.close();location.hash='join-'+k;return false}}),
   invite:()=>{dlg.open&&dlg.close();inviteDialog(camp())},
@@ -1514,7 +1722,7 @@ const A={
      <h3 style="margin-top:16px">Would also notify</h3>${b.changes.length?why(b.changes.map(x=>['warn',x])):'<p class="mut">No meaningful changes — no extra alert would be sent.</p>'}
      <div style="margin-top:16px">${statusBox('unk','Not sent','Push delivery requires hosting, a service worker and a scheduler. This preview is generated in the page only.')}</div>`)},
   checkin:el=>{const c=camp();checkinDialog(c,c.plans.find(p=>p.id===el.dataset.id))},
-  outcome:el=>{const c=camp();const p=c.plans.find(x=>x.id===dlg.dataset.plan);dlg.close();checkinDetails(c,p,el.dataset.o)},
+  outcome:el=>{const c=camp();const p=c.plans.find(x=>x.id===dlg.dataset.plan)||UI.quickPlan;dlg.close();checkinDetails(c,p,el.dataset.o)},
   skipCheckin:el=>{dlg.open&&dlg.close();toast('Okay — it stays under Saved hunts until you log it')},
   step:el=>{const n=el.dataset.n,h=$('#h_'+n),o=$('#o_'+n);const v=Math.max(0,Math.min(99,(+h.value||0)+(+el.dataset.d)));h.value=v;o.textContent=v},
   close:()=>dlg.close(),
@@ -1540,7 +1748,7 @@ const A={
   tacUseCamp:()=>{STORE.tacCamp=camp().id;applyTacSync();save();render();toast('Tactacam photos now show in this camp')},
   tacPhoto:el=>{const c=camp();tacPhotoDialog(c,c.records.find(r=>r.id===el.dataset.id))},
   tacTagOne:el=>{tacSetTag(el.dataset.id,el.dataset.t);const c=camp();dlg.close();render();const next=c.records.find(r=>r.src==='tactacam'&&r.species==='Untagged'&&r.thumb);toast('Tagged '+el.dataset.t);if(next)setTimeout(()=>tacPhotoDialog(c,next),250)},
-  mlStyle:el=>{UI.mapStyle=el.dataset.k;document.querySelectorAll('.lmseg button').forEach(b=>b.setAttribute('aria-pressed',b===el));const n=$('#tilenote');if(n)n.hidden=!(UI.tilesBlocked&&el.dataset.k!=='plain');lmRebuild()},
+  mlStyle:el=>{UI.mapStyle=el.dataset.k;document.querySelectorAll('.lmseg button').forEach(b=>b.setAttribute('aria-pressed',b===el));const n=$('#tilenote');if(n)n.hidden=!UI.tilesBlocked;lmRebuild()},
   mlFit:()=>{const b=LM&&lmBounds(camp(),.08);if(b)LM.map.fitBounds(b,{padding:36,duration:RM()?0:800})},
   mlLocate:()=>{if(!navigator.geolocation)return toast('Location isn\'t available on this device');
     navigator.geolocation.getCurrentPosition(p=>{if(!LM)return;const ll=[p.coords.longitude,p.coords.latitude];if(LM.me)LM.me.remove();const el=document.createElement('div');el.className='mme';
@@ -1552,7 +1760,7 @@ const A={
   mlTrace:el=>{UI.setCamp=false;UI.trace={kind:el.dataset.k,pts:[]};lmTraceBar();$('.lmwrap')?.scrollIntoView({behavior:RM()?'auto':'smooth',block:'center'});toast('Tap the map along the '+(el.dataset.k==='creek'?'creek':'trail'))},
   mlSetCamp:()=>{UI.trace=null;UI.setCamp=true;lmTraceBar();$('.lmwrap')?.scrollIntoView({behavior:RM()?'auto':'smooth',block:'center'})},
   mlUndo:()=>{UI.trace&&UI.trace.pts.pop();lmRefresh(camp());lmTraceBar()},
-  mlCancel:()=>{UI.trace=null;UI.setCamp=false;lmRefresh(camp());lmTraceBar()},
+  mlCancel:()=>{UI.trace=null;UI.setCamp=false;UI.addStand=false;lmRefresh(camp());lmTraceBar()},
   mlDone:()=>{const c=camp(),T=UI.trace;if(!T||T.pts.length<2)return;
     openDialog(T.kind==='creek'?'Name this creek':'Name this trail',`${fld('name','Name',T.kind==='creek'?'Creek':'Trail','text','required maxlength="50"')}${sel('kind','Type',[['creek','Creek / water'],['trail','Trail'],['road','Road']],T.kind)}`,
       {submit:'Save line',onSubmit:v=>{c.geo.lines=c.geo.lines||[];c.geo.lines.push({name:v.name.trim()||'Line',kind:v.kind,pts:T.pts,src:'drawn'});UI.trace=null;const ok=recomputeCrossings(c);toast(ok&&v.kind==='creek'?'Saved — crossing flags updated':'Line saved')}})},
@@ -1560,6 +1768,18 @@ const A={
     if(el.dataset.k==='remove'){c.geo.lines.splice(i,1)}else l.kind=el.dataset.k;
     const ok=recomputeCrossings(c);save();document.querySelectorAll('.maplibregl-popup').forEach(p=>p.remove());render();
     toast(el.dataset.k==='remove'?'Line removed':`Marked as ${el.dataset.k==='creek'?'creek':el.dataset.k}${ok?' — crossing flags updated':''}`)},
+  themeFlip:()=>{STORE.prefs.theme=themeIsDark()?'light':'dark';applyTheme();save();if(LM){LM=null}render()},
+  setupGo:(el,e)=>{e&&e.preventDefault&&e.preventDefault();UI.setupStep=el.dataset.k;if(location.hash!=='#setup')location.hash='setup';else render()},
+  setupHide:()=>{camp().setupHidden=true;save();render()},
+  setupFinish:()=>{UI.setupStep=null},
+  bulkStands:()=>{dlg.open&&dlg.close();bulkDialog(camp())},
+  bkOpt:el=>{BULK={...(BULK||{}),text:$('#bk')?.value||BULK?.text||''};BULK[el.dataset.k]=el.dataset.k==='oneBest'?el.dataset.v==='1':el.dataset.v;el.parentNode.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===el))},
+  logHunt:()=>{const c=camp();UI.quickPlan={id:'quick',ymd:ymdOf(now(),c.tz),session:localHour(now(),c.tz)<12?'AM':'PM',standIds:[],quick:true};const mine=c.reservations.find(r=>r.ymd===UI.quickPlan.ymd&&r.session===UI.quickPlan.session&&r.by===c.me);if(mine)UI.quickPlan.standIds=[mine.standId];checkinDialog(c,UI.quickPlan)},
+  calM:el=>{UI.calMonth=el.dataset.m;render()},
+  calView:el=>{UI.calView=el.dataset.v;render()},
+  typeWind:el=>{camp().typeWind=el.checked;save();toast(el.checked?'Stand type now counts in wind scoring':'Stand type ignored in wind scoring')},
+  mlAddStand:()=>{UI.trace=null;UI.setCamp=false;UI.editStands=false;UI.addStand=true;lmTraceBar();lmMarkers(camp());$('.lmwrap')?.scrollIntoView({behavior:RM()?'auto':'smooth',block:'center'})},
+  mlEditStands:()=>{UI.trace=null;UI.setCamp=false;UI.addStand=false;UI.editStands=!UI.editStands;lmTraceBar();lmMarkers(camp());if(UI.editStands)toast('Drag any stand to move it')},
   homeAll:()=>{UI.homeAll=!UI.homeAll;render()},
   ssort:el=>{UI.ssort=el.dataset.k;render()},
   calYr:el=>{const c=camp();UI.calYear=(UI.calYear||seasonYearOf(ymdOf(now(),c.tz)))+(+el.dataset.d);render()},
@@ -1598,7 +1818,7 @@ const A={
   drawReset:()=>{UI.draw=null;render()},
   editStand:el=>standDialog(camp(),el.dataset.id?standById(camp(),el.dataset.id):null),
   delStand:el=>{const c=camp(),s=standById(c,el.dataset.id);dlg.close();confirmDialog(`Delete ${s.name}?`,'Its feeder, camera and plot are unassigned. Journal history stays. This can\'t be undone.','Delete stand',()=>{
-    c.stands=c.stands.filter(x=>x.id!==s.id);[c.feeders,c.cameras,c.plots].forEach(a=>a.forEach(x=>{if(x.standId===s.id)x.standId=null}));c.shortlist=c.shortlist.filter(x=>x!==s.id);location.hash='stands';toast('Stand deleted')})},
+    c.stands=c.stands.filter(x=>x.id!==s.id);[c.feeders,c.cameras,c.plots].forEach(a=>a.forEach(x=>{if(x.standId===s.id)x.standId=null}));c.shortlist=c.shortlist.filter(x=>x!==s.id);if(location.hash.startsWith('#stand-'))location.hash='stands';toast('Stand deleted')})},
   editFeeder:el=>{const c=camp();feederDialog(c,el.dataset.id?c.feeders.find(f=>f.id===el.dataset.id):null,el.dataset.stand)},
   refill:el=>{const c=camp(),f=c.feeders.find(x=>x.id===el.dataset.id),k=feederCalc(f);
     openDialog('Record refill',`${fld('added','Pounds added',Math.round(k.toFill),'number','min="0" step="any" required')}<p class="hint">Estimated ${Math.round(k.rem)} lb in it now · ${k.bags} bag${k.bags===1?'':'s'} of ${f.bagLb} lb fills it.</p>`,
@@ -1619,7 +1839,7 @@ const A={
   layer:el=>{UI.layers[el.dataset.k]=el.checked;render()},
   theme:el=>{STORE.prefs.theme=el.dataset.t;applyTheme();save();render()},
   editCamp:()=>{const c=camp();const STD=['Buck','Doe','Hog','Bear','Turkey','Duck','Squirrel','Rabbit','Coyote'];openDialog('Camp settings',`${fld('name','Name',c.name,'text','required')}${fld('place','Location',c.place)}<label>Game you hunt here</label><div class="chips">${['Buck','Doe','Hog','Bear','Turkey','Duck','Squirrel','Rabbit','Coyote'].map(k=>`<label><input type="checkbox" name="sp" data-multi value="${k}" ${(c.species||[]).includes(k)?'checked':''}>${k}</label>`).join('')}</div>${fld('spx','Anything else? (comma separated)',(c.species||[]).filter(x=>!STD.includes(x)).join(', '))}${fld('rules','Camp rules',c.rules)}
-    <div class="f2"><div>${fld('lat','Daylight latitude',c.lat)}</div><div>${fld('lon','Daylight longitude',c.lon)}</div></div>`,{onSubmit:v=>{const lat=+v.lat,lon=+v.lon;if(isNaN(lat)||isNaN(lon))throw Error('Check the coordinates.');const sp=[...(v['sp[]']||[]),...(v.spx||'').split(',').map(x=>x.trim()).filter(Boolean)];if(!sp.length)throw Error('Pick at least one animal.');Object.assign(c,{name:v.name,place:v.place,rules:v.rules,lat,lon,species:sp})}})},
+    <details class="more"><summary>Location for sunrise times (set automatically from your map)</summary><div class="f2"><div>${fld('lat','Latitude',c.lat)}</div><div>${fld('lon','Longitude',c.lon)}</div></div></details>`,{onSubmit:v=>{const lat=+v.lat,lon=+v.lon;if(isNaN(lat)||isNaN(lon))throw Error('Check the coordinates.');const sp=[...(v['sp[]']||[]),...(v.spx||'').split(',').map(x=>x.trim()).filter(Boolean)];if(!sp.length)throw Error('Pick at least one animal.');Object.assign(c,{name:v.name,place:v.place,rules:v.rules,lat,lon,species:sp})}})},
   copyJson:async()=>{try{await navigator.clipboard.writeText(JSON.stringify(STORE,null,1));toast('Copied to clipboard')}catch(e){toast('Copy was blocked by the browser')}},
   resetDemo:()=>confirmDialog('Reset the demo camp?','Everything you entered in The Bluffs is removed and fresh demo data is generated. Your own camps are untouched.','Reset demo',()=>{const i=STORE.camps.findIndex(c=>c.demo);STORE.camps[i]=buildDemoCamp();toast('Demo reset')}),
 };
@@ -1633,6 +1853,7 @@ document.addEventListener('submit',e=>{if(e.target.id!=='joinform')return;e.prev
   if(!c.members.some(m=>m.name.toLowerCase()===n.toLowerCase()))c.members.push({id:newId('m'),name:n,role:inv.role,familyId:inv.familyId||'',since:ymdOf(now(),c.tz),src:'user',via:inv.code});
   inv.uses++;STORE.signedIn=true;STORE.campId=c.id;save();location.hash='history';setTimeout(()=>{burst();toast(`Welcome to ${c.name}, ${n}`)},300)});
 document.addEventListener('change',e=>{const el=e.target;
+  if(el.dataset.bk!=null&&BULK&&BULK.rows){BULK.rows[+el.dataset.bk][el.dataset.k]=el.value;return}
   if(el.dataset.act==='mlLineSel'){const c=camp(),l=c.geo.lines[+el.dataset.i];if(l){l.kind=el.value;const ok=recomputeCrossings(c);save();lmRefresh(c);el.closest('.li').querySelector('.lsw').className='lsw '+el.value;toast(`${l.name}: ${el.value==='creek'?'creek':el.value}${ok?' — crossing flags updated':''}`)}return}
   if(el.dataset.act==='tacWanted'){tacSetTag(el.dataset.id,null,el.value);render();toast(el.value?'Linked to the Wanted poster':'Unlinked');return}
   if(el.dataset.tac!=null&&TAC){const it=TAC.items[+el.dataset.tac];it[el.dataset.k]=el.type==='number'?+el.value:el.value;return}
@@ -1649,7 +1870,7 @@ document.addEventListener('input',e=>{const el=e.target;const q=(el.value||'').t
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='hq'){const a=[...document.querySelectorAll('#hqlist a')].find(x=>!x.hidden);if(a)location.hash=a.getAttribute('href').slice(1)}});
 
 /* ============ ROUTER ============ */
-const VIEWS={fame:vFame,families:vFamilies,wanted:vWanted,history:vHistory,calendar:vCalendar,projects:vProjects,kills:vKills,draw:vDraw,home:vHome,pick:vPick,plans:vPlans,wildlife:vWildlife,stands:vStands,map:vMap,creek:vCreek,cameras:vCameras,journal:vJournal,manage:vManage,feeders:vFeeders,sources:vSources,more:vMore};
+const VIEWS={setup:vSetup,settings:vSettings,fame:vFame,families:vFamilies,wanted:vWanted,history:vHistory,calendar:()=>UI.calView==='season'?vCalendar():vCalMonth(),projects:vProjects,kills:vKills,draw:vDraw,home:vHome,pick:vPick,plans:vPlans,wildlife:vWildlife,stands:vStands,map:vMap,creek:vCreek,cameras:vCameras,journal:vJournal,manage:vSettings,feeders:vFeeders,sources:vSources,more:vSettings};
 let lastRoute='';
 function render(){
   const h=location.hash.slice(1)||'';const app=$('#app');
@@ -1666,6 +1887,7 @@ function render(){
 }
 function afterRender(){
   hydratePhotos();motionAfterRender();
+  if(STORE.signedIn&&camp()&&!camp().demo)loadForecast(camp());
   if($('#livemap'))initLiveMap(camp());else if(LM){try{LM.map.remove()}catch(e){}LM=null}
   if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
   document.querySelectorAll('[data-count]').forEach(el=>{const to=+el.dataset.count;if(!(to>0))return;const t0=performance.now(),d=700;

@@ -90,7 +90,11 @@ function windowHours(camp,ymd,session,wx){
     }
     return {w,hrs};
   }
-  if(!camp.demo) return {w,hrs:[]}; // real camps have no forecast until an integration exists
+  if(wx.mode==='live'&&camp.fc&&camp.fc.hours){ // National Weather Service hourly forecast
+    for(const h of camp.fc.hours) if(h.t>=s&&h.t<=w.end) hrs.push(h);
+    return {w,hrs};
+  }
+  if(!camp.demo) return {w,hrs:[]}; // no forecast loaded
   const fc=demoForecast(camp,ymd);
   for(const h of fc) if(h.t>=s&&h.t<=w.end) hrs.push(h);
   return {w,hrs};
@@ -123,7 +127,8 @@ function crossingState(camp,now=Date.now()){
    Fit score 0–100 is a RANKING AID, not a probability of seeing deer.
    Wind 50 · Tier 20 · Recent activity 20 · Rest/pressure 10.
    Hard rules run first: impassable required crossing, reserved by someone else, unsafe stand. */
-const TIER_PTS={A:20,B:13,C:6,Unrated:10};
+const TIERS=['S','A','B','C','D','F'];
+const TIER_PTS={S:20,A:17,B:13,C:9,D:5,F:1,Unrated:10};
 function standActivity(camp,stand,refMs){
   const since=refMs-30*DAY;
   const sits=camp.records.filter(r=>r.kind==='sit'&&r.t>=since&&r.t<refMs);
@@ -150,7 +155,9 @@ function scoreStand(camp,stand,ctx){
   if(resv&&resv.by!==camp.me)excluded=excluded||`Reserved by ${resv.by}`;
   if(stand.condition==='Unsafe')excluded=excluded||'Marked unsafe — needs repair';
   // wind
-  const rs=hrs.map(h=>stand.wind[cardinal(h.dir)]??0);
+  const adj=ctx.typeWind===false?{k:0}:typeWindRule(stand.type);
+  const raw=hrs.map(h=>stand.wind[cardinal(h.dir)]??0);
+  const rs=raw.map(r=>r===1&&adj.k?clamp(r+adj.k,0,3):r);
   const windAvg=rs.length?avg(rs):null;
   const windPts=windAvg==null?null:Math.round(50*windAvg/3);
   const ws=summarizeWind(hrs);
@@ -160,6 +167,7 @@ function scoreStand(camp,stand,ctx){
     if(windAvg>=2.5)reasons.push(['ok',`${ws.dir} wind suits this stand (best: ${good.join(', ')||'none set'})`]);
     else if(windAvg>=1.5)reasons.push(['ok',`${ws.dir} wind is acceptable here (best: ${good.join(', ')||'none set'})`]);
     else reasons.push(['bad',`${ws.dir} wind is a poor match (prefers ${good.join(', ')||'— not set'})`]);
+    if(adj.k&&raw.some(r=>r===1))reasons.push([adj.k>0?'ok':'warn',adj.note]);
     const badAt=hrs.find((h,i)=>rs[i]===0&&rs[0]>0);
     if(badAt)flags.push(['warn',`Wind turns ${cardinal(badAt.dir)} around ${fTime(badAt.t,camp.tz)} — poor for this stand from then`]);
     if(ws.spd<3)flags.push(['unk','Light winds; direction may swirl and be unreliable']);
@@ -192,9 +200,17 @@ function scoreStand(camp,stand,ctx){
   const fit=windPts==null?null:windPts+tierPts+actPts+restPts;
   return {stand,fit,parts:{wind:windPts,tier:tierPts,act:actPts,rest:restPts},windAvg,rs,reasons,flags,excluded,leave,resv};
 }
+/* How a stand's build changes a marginal ("Poor") wind. A camp rule of thumb, shown on every pick and switchable in Camp settings. */
+function typeWindRule(type){
+  const t=String(type||'').toLowerCase();
+  if(/box/.test(t))return {k:+.5,label:'Box blind',note:'Box blind: an enclosed blind with windows shut is a little more forgiving of a marginal wind'};
+  if(/ground|pop/.test(t))return {k:-.5,label:'Ground blind',note:'Ground blind: at ground level your scent carries with the wind — a marginal wind counts against it more'};
+  if(/tree|lock|hang|ladder|climb|tripod|tower/.test(t))return {k:0,label:'Elevated stand',note:''};
+  return {k:0,label:'',note:''};
+}
 function rankStands(camp,ymd,session,wx,now=Date.now()){
   const {w,hrs}=windowHours(camp,ymd,session,wx);
-  const ctx={hrs,ymd,session,w,now,crossing:crossingState(camp,now)};
+  const ctx={hrs,ymd,session,w,now,crossing:crossingState(camp,now),typeWind:camp.typeWind!==false};
   const all=camp.stands.map(s=>scoreStand(camp,s,ctx));
   const unavailable=all.filter(x=>x.excluded);
   const ok=all.filter(x=>!x.excluded);
