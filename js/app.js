@@ -65,7 +65,9 @@ function vHome(){
   const alerts=homeAlerts(c,R,upcoming);
   return shell('home',`
   ${homeSetup(c)}
-  ${alerts.length?`<section class="alerts" aria-label="Heads up">${alerts.map(([k,t,h,ic],i)=>`<${h?`a href="#${h}"`:'div'} class="alert a-${k}" style="animation-delay:${i*60}ms"><span class="aic">${{rain:'🌧',wind:'💨',cam:'📷',bat:'🔋',sd:'💾',plan:'📋'}[ic]||'⚠'}</span><span class="grow">${esc(t)}</span>${h?`<span class="chev">${I.chev}</span>`:''}</${h?'a':'div'}>`).join('')}</section>`:''}
+  ${alerts.length?(()=>{const icon=ic=>({rain:'🌧',wind:'💨',cam:'📷',bat:'🔋',sd:'💾',plan:'📋'}[ic]||'⚠');const bad=alerts.some(x=>x[0]==='bad');
+    return `<details class="alerts ${bad?'a-bad':'a-warn'}" ${UI.alertsOpen?'open':''} id="alertbox"><summary><span class="aic">${icon(alerts[0][3])}</span><span class="grow"><b>${esc(alerts[0][1])}</b>${alerts.length>1?`<small>+ ${alerts.length-1} more alert${alerts.length>2?'s':''}</small>`:''}</span><span class="acount">${alerts.length}</span><span class="chev">${I.chev}</span></summary>
+     <div class="alist">${alerts.map(([k,t,h,ic])=>`<${h?`a href="#${h}"`:'div'} class="alert a-${k}"><span class="aic">${icon(ic)}</span><span class="grow">${esc(t)}</span>${h?`<span class="chev">${I.chev}</span>`:''}</${h?'a':'div'}>`).join('')}</div></details>`})():''}
   ${pending.filter(()=>false).map(p=>`<div class="card pulse" style="margin-bottom:16px;border:2px solid var(--cu)"><div class="row sp nw"><div><h2>How was your hunt?</h2><p class="mut">${esc(sesLabel(c,p.ymd,p.session))} · ${p.standIds.map(id=>esc(standById(c,id)?.name||'Removed stand')).join(', ')}</p></div></div>
    <div class="row" style="margin-top:12px"><button class="btn cu grow" data-act="checkin" data-id="${p.id}">Log it — 20 seconds</button><button class="btn" data-act="skipCheckin" data-id="${p.id}">Later</button></div></div>`).join('')}
   <section class="hero" aria-labelledby="hh">${R.wind?`<canvas class="wind" data-deg="${Math.round(R.wind.deg)}" data-mph="${R.wind.spd}" aria-hidden="true"></canvas>`:''}
@@ -78,7 +80,7 @@ function vHome(){
       :`<p class="num n2">Wind unknown</p><p class="mut" style="margin-top:6px">No forecast is connected for this camp. Enter the expected wind in the stand picker.</p>`}
       <div class="daylight"><div>${ses==='AM'?'First light':'Sunset'}<b>${fTime(ses==='AM'?dl.firstLight:dl.set,c.tz)}</b></div><div>Legal ${ses==='AM'?'start':'end'}*<b>${fTime(ses==='AM'?dl.legalStart:dl.legalEnd,c.tz)}</b></div><div>${ses==='AM'?'Sunrise':'Last light'}<b>${fTime(ses==='AM'?dl.rise:dl.lastLight,c.tz)}</b></div></div>
       <p class="sm mut" style="margin-top:8px">${prov('comp','Calculated from sun position')} *Louisiana rule: ½ hour before sunrise to ½ hour after sunset. Confirm current LDWF rules.</p>
-    </div><div>
+    </div><div class="tpbox">
       <div class="row sp"><h3>Top picks</h3><span class="sm mut">fit score, not odds</span></div>
       ${top.length&&R.wind?top.map((x,i)=>`<a class="toppick" href="#stand-${esc(x.stand.id)}"><span class="rank">${i+1}</span><div class="grow"><b>${esc(x.stand.name)}</b><div class="sm mut">${esc((x.reasons[0]||['',''])[1])+(x.flags.length?` · ${x.flags.length} caution${x.flags.length>1?'s':''}`:'')}</div>${(()=>{const h=standHeat(c,x.stand).filter(z=>z[0]!=='mut')[0];return h?`<div class="heat"><span class="hchip h-${h[0]}"><i>${h[1]}</i>${esc(h[2].split(' — ')[0])}</span></div>`:''})()}</div><div class="fit"><b data-count="${x.fit}">${x.fit}</b><small class="mut">/100</small></div></a>`).join('')
         :`<p class="mut" style="padding:12px 0">Picks need a wind direction.</p>`}
@@ -113,7 +115,7 @@ function homeAlerts(c,R,upcoming){
   const bat=c.cameras.filter(x=>x.status!=='Offline'&&x.battery!=null&&x.battery<=30);if(bat.length)a.push(['warn',`Low battery: ${bat.map(x=>`${x.name} ${x.battery}%`).join(', ')}`,'cameras','bat']);
   const sd=c.cameras.filter(x=>x.sdUsed!=null&&x.sdUsed>=90);if(sd.length)a.push(['warn',`SD card almost full: ${sd.map(x=>x.name).join(', ')}`,'cameras','sd']);
   for(const p of upcoming){const b=briefing(c,p,wxFor(c));for(const ch of b.changes)a.push(['warn',`${sesLabel(c,p.ymd,p.session)} plan: ${ch}`,'plans','plan'])}
-  return a.slice(0,4);
+  const rank={bad:0,warn:1,unk:2};return a.sort((x,y)=>rank[x[0]]-rank[y[0]]).slice(0,12);
 }
 function activityRow(c,r){
   const s=standById(c,r.standId);
@@ -1021,15 +1023,24 @@ function wSightings(c,w){
   const cam=w.buckId?c.records.filter(r=>r.kind==='camera'&&r.buckId===w.buckId).map(r=>({id:r.id,t:r.t,standId:r.standId,by:'camera',note:(c.cameras.find(k=>k.id===r.cameraId)||{}).name||'Camera',cam:true})):[];
   return [...(w.sightings||[]),...cam].sort((a,b)=>b.t-a.t);
 }
-function antlerArt(pts=8,seed=1){
-  // dotted-line rack, drawn from a point count — a field sketch, not a photo
-  const side=Math.max(2,Math.round(pts/2));const r=rng(seed);let d='';
-  for(const sgn of[-1,1]){const bx=150+sgn*14;
-    d+=`<path d="M${bx} 170 C ${bx+sgn*40} 150, ${bx+sgn*85} 120, ${bx+sgn*70} 60 C ${bx+sgn*62} 40, ${bx+sgn*40} 32, ${bx+sgn*22} 38"/>`;
-    for(let k=0;k<side-1;k++){const f=.25+k*(.6/(side-1||1));const x=bx+sgn*(40+45*f)+(r()-.5)*6,y=160-110*f;d+=`<path d="M${x.toFixed(0)} ${y.toFixed(0)} q ${(sgn*-8).toFixed(0)} -${(28+r()*14).toFixed(0)} ${(sgn*-4).toFixed(0)} -${(42+r()*16).toFixed(0)}"/>`}
-    d+=`<path d="M${bx+sgn*18} 160 q ${sgn*-14} -14 ${sgn*-10} -26"/>`}
-  let st='';for(let i=0;i<90;i++){st+=`<circle cx="${(r()*300).toFixed(0)}" cy="${(185+r()*15).toFixed(0)}" r="${(r()*1.1+.3).toFixed(1)}"/>`}
-  return `<svg viewBox="0 0 300 200" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="0.1 7">${d}</g><ellipse cx="150" cy="178" rx="30" ry="10" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="0.1 6"/><g fill="currentColor" opacity=".4">${st}</g></svg>`;
+/* Rack drawing with exactly the buck's point count: per side = main-beam tip + brow tine + tines.
+   Odd counts put the extra point on his right side (viewer's left). Unknown count → plain outline with "?". */
+function antlerArt(pts,seed=1){
+  const known=+pts>0;const n=known?Math.max(2,Math.min(24,Math.round(+pts))):8;const r=rng(seed);
+  const sides=[Math.ceil(n/2),Math.floor(n/2)];let beams='',tines='',tips='';
+  const B=(P0,P1,P2,t)=>[(1-t)**2*P0[0]+2*(1-t)*t*P1[0]+t*t*P2[0],(1-t)**2*P0[1]+2*(1-t)*t*P1[1]+t*t*P2[1]];
+  [-1,1].forEach((sg,si)=>{const k=sides[si];const bx=150+sg*16;const spread=1+(r()-.5)*.08;
+    const P0=[bx,150],P1=[bx+sg*112*spread,158],P2=[bx+sg*92,30];
+    beams+=`<path d="M${P0} Q${P1} ${P2}"/>`;tips+=`<circle cx="${P2[0]}" cy="${P2[1]}" r="5"/>`;
+    let left=k-1;// beam tip counted
+    const tine=(t,L,lean)=>{const [x,y]=B(P0,P1,P2,t);const e=[x+sg*lean*L,y-L];tines+=`<path d="M${x.toFixed(1)} ${y.toFixed(1)} Q${(x+sg*lean*L*.2).toFixed(1)} ${(y-L*.6).toFixed(1)} ${e[0].toFixed(1)} ${e[1].toFixed(1)}"/>`;tips+=`<circle cx="${e[0].toFixed(1)}" cy="${e[1].toFixed(1)}" r="5"/>`};
+    if(left>0&&k>=3){tine(.07,22,-.25);left--}
+    const tAt=fx=>{let lo=0,hi=.85;const X=t=>Math.abs(B(P0,P1,P2,t)[0]-bx);const tx=X(.85)*fx;for(let i=0;i<30;i++){const m=(lo+hi)/2;if(X(m)<tx)lo=m;else hi=m}return lo};
+    for(let j=0;j<left;j++){const fx=.3+.55*(left===1?.5:j/(left-1));tine(tAt(fx),56-14*(j/Math.max(1,left-1))+(r()-.5)*5,-.05)}});
+  const skull=`<path d="M128 150 C126 168 140 194 150 196 C160 194 174 168 172 150 C166 142 134 142 128 150Z" fill="currentColor" opacity=".9"/><path d="M128 152 L104 146 L120 160Z M172 152 L196 146 L180 160Z" fill="currentColor" opacity=".7"/>`;
+  return `<svg viewBox="0 0 300 205" role="img" aria-label="${known?n+'-point rack':'Rack, points not known'}"><g fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">${beams}${tines}</g>
+   <g fill="var(--cu)" opacity="${known?1:0}">${tips}</g>${skull}
+   ${known?`<text x="150" y="128" text-anchor="middle" font-size="22" font-weight="800" fill="currentColor">${n}</text>`:`<text x="150" y="128" text-anchor="middle" font-size="30" font-weight="800" fill="currentColor">?</text>`}</svg>`;
 }
 function wPoster(c,w,i){
   const ss=wSightings(c,w);const last=ss[0];const harv=w.status==='Harvested';
@@ -2326,6 +2337,7 @@ document.addEventListener('change',e=>{const el=e.target;
   else if(el.dataset.act==='wantedPhotos'){const c=camp(),w=c.wanted.find(x=>x.id===el.dataset.id);const files=[...el.files];const ids=files.map(()=>newId('ph'));w.photos=[...(w.photos||[]),...ids];w.edited=true;save();toast('Saving photos…');storePhotos(files,ids)}
   else if(el.dataset.act==='killPhotos'){const c=camp(),r=c.records.find(x=>x.id===el.dataset.id);const files=[...el.files];const ids=files.map(()=>newId('ph'));r.harvest.photos=[...(r.harvest.photos||[]),...ids];save();toast('Saving photos…');storePhotos(files,ids).then(()=>killDetail(c,r))}
   else if(el.dataset.act==='wxIn'){UI.wx[el.dataset.k]=el.value;render();const n=document.getElementById(el.id);n&&n.focus()}});
+document.addEventListener('toggle',e=>{if(e.target.id==='alertbox')UI.alertsOpen=e.target.open},true);
 document.addEventListener('ta-change',e=>{const box=e.target;if(!box.closest||!box.closest('.lmfind'))return;const id=box.querySelector('input[type=hidden]').value;UI.routeTo=id||null;lmFitRoute(camp())});
 document.addEventListener('focusin',e=>{const el=e.target;if(el.classList&&el.classList.contains('ta-in')){taRender(el.closest('[data-ta]'),el.value===''?'':'');setTimeout(()=>el.select&&el.select(),0)}});
 document.addEventListener('focusout',e=>{const el=e.target;if(!el.classList||!el.classList.contains('ta-in'))return;const box=el.closest('[data-ta]');setTimeout(()=>{if(box.contains(document.activeElement))return;box.querySelector('.ta-list').hidden=true;
@@ -2359,6 +2371,7 @@ function render(){
 }
 function afterRender(){
   hydratePhotos();motionAfterRender();
+  const hd=$('.top');if(hd)document.documentElement.style.setProperty('--toph',hd.offsetHeight+'px');
   const tb=$('.tabbar');if(tb){const to=+tb.dataset.to;requestAnimationFrame(()=>requestAnimationFrame(()=>tb.style.setProperty('--i',to)));_tabPrev=to}
   if(STORE.signedIn&&camp())document.documentElement.dataset.tod=todOf(camp());
   if(STORE.signedIn&&camp()&&!camp().demo)loadForecast(camp());
