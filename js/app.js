@@ -8,6 +8,7 @@ const camp=()=>STORE.camps.find(c=>c.id===STORE.campId);
 const now=()=>Date.now();
 const save=()=>persist();
 const standById=(c,id)=>c.stands.find(s=>s.id===id);
+const standName=(c,id)=>(c.stands.find(s=>s.id===id)||{}).name||(c.formerStands||{})[id]||'';
 const can=(c,what)=>c.role==='Admin'||what==='member';
 
 /* ---------- theme ---------- */
@@ -68,7 +69,7 @@ function vHome(){
   ${alerts.length||camUpd(c)?(()=>{const icon=ic=>({rain:'🌧',wind:'💨',cam:'📷',bat:'🔋',sd:'💾',plan:'📋'}[ic]||'⚠');const bad=alerts.some(x=>x[0]==='bad');const cu=camUpd(c);if(!alerts.length)return `<div class="alerts allclear">✓ All clear${cu?` · ${esc(cu.short)}`:''}</div>`;
     return `<details class="alerts ${bad?'a-bad':'a-warn'}" ${UI.alertsOpen?'open':''} id="alertbox"><summary><span class="aic">${icon(alerts[0][3])}</span><span class="grow"><b>${esc(alerts[0][1])}</b><small>${alerts.length>1?`+ ${alerts.length-1} more alert${alerts.length>2?'s':''}`:''}${cu?`${alerts.length>1?' · ':''}${esc(cu.short)}`:''}</small></span><span class="acount">${alerts.length}</span><span class="chev">${I.chev}</span></summary>
      <div class="alist">${alerts.map(([k,t,h,ic])=>`<${h?`a href="#${h}"`:'div'} class="alert a-${k}"><span class="aic">${icon(ic)}</span><span class="grow">${esc(t)}</span>${h?`<span class="chev">${I.chev}</span>`:''}</${h?'a':'div'}>`).join('')}${cu?`<a href="#cameras" class="alert a-unk"><span class="aic">🕒</span><span class="grow">${esc(cu.long)}</span><span class="chev">${I.chev}</span></a>`:''}</div></details>`})():''}
-  ${pending.filter(()=>false).map(p=>`<div class="card pulse" style="margin-bottom:16px;border:2px solid var(--cu)"><div class="row sp nw"><div><h2>How was your hunt?</h2><p class="mut">${esc(sesLabel(c,p.ymd,p.session))} · ${p.standIds.map(id=>esc(standById(c,id)?.name||'Removed stand')).join(', ')}</p></div></div>
+  ${pending.filter(()=>false).map(p=>`<div class="card pulse" style="margin-bottom:16px;border:2px solid var(--cu)"><div class="row sp nw"><div><h2>How was your hunt?</h2><p class="mut">${esc(sesLabel(c,p.ymd,p.session))} · ${p.standIds.map(id=>esc(standName(c,id)||'Removed stand')).join(', ')}</p></div></div>
    <div class="row" style="margin-top:12px"><button class="btn cu grow" data-act="checkin" data-id="${p.id}">Log it — 20 seconds</button><button class="btn" data-act="skipCheckin" data-id="${p.id}">Later</button></div></div>`).join('')}
   <section class="hero" aria-labelledby="hh">${R.wind?`<canvas class="wind" data-deg="${Math.round(R.wind.deg)}" data-mph="${R.wind.spd}" aria-hidden="true"></canvas>`:''}
     <div class="row sp"><h2 id="hh" style="font-size:clamp(24px,5vw,32px)">${esc(sesLabel(c,ymd,ses))}</h2>${wxChip(c)}</div>
@@ -269,7 +270,7 @@ function vPlans(){
      <div class="row" style="margin-top:12px"><button class="btn pri grow" data-act="preview" data-id="${p.id}">${I.bell}Preview briefing</button><button class="btn" data-act="editPlan" data-id="${p.id}">Edit</button><button class="btn" data-act="checkin" data-id="${p.id}">Check in</button><button class="btn ghost" data-act="delPlan" data-id="${p.id}">Delete</button></div></article>`};
   return shell('plans',`${head('Saved hunts','Save several candidate stands the night before. BuckBase re-checks them and flags meaningful changes. Saving is not reserving.')}
   <a class="btn cu" href="#pick">${I.plus}Plan a hunt</a>
-  ${due.length?`<section class="sec"><div class="sech"><h2>Waiting for check-in</h2></div>${due.map(p=>`<div class="card" style="margin-bottom:10px"><div class="row sp"><div><b>${esc(sesLabel(c,p.ymd,p.session))}</b><div class="sm mut">${p.standIds.map(id=>esc(standById(c,id)?.name||'Removed')).join(', ')}</div></div><button class="btn cu" data-act="checkin" data-id="${p.id}">How was it?</button></div></div>`).join('')}</section>`:''}
+  ${due.length?`<section class="sec"><div class="sech"><h2>Waiting for check-in</h2></div>${due.map(p=>`<div class="card" style="margin-bottom:10px"><div class="row sp"><div><b>${esc(sesLabel(c,p.ymd,p.session))}</b><div class="sm mut">${p.standIds.map(id=>esc(standName(c,id)||'Removed')).join(', ')}</div></div><button class="btn cu" data-act="checkin" data-id="${p.id}">How was it?</button></div></div>`).join('')}</section>`:''}
   <section class="sec"><div class="sech"><h2>Upcoming</h2></div>${up.map(pc).join('')||'<div class="empty">No upcoming hunts saved.</div>'}</section>
   ${past.length?`<section class="sec"><div class="sech"><h2>Completed</h2></div><div class="list">${past.map(p=>`<div class="li"><div class="grow"><b>${esc(sesLabel(c,p.ymd,p.session))}</b><div class="sm mut">${esc(p.done.outcome)} · ${esc(standById(c,p.done.standId)?.name||'Other stand')}</div></div></div>`).join('')}</div></section>`:''}`);
 }
@@ -343,7 +344,7 @@ function vWildlife(){
     body=`<p class="mut">Where deer were photographed or seen in the last 7 days. An old photo is not a current location.</p>
     <div class="grid2" style="margin-top:14px"><div class="card"><div class="num n2">${dVis.length}</div><div class="mut">deer visits on camera</div><div class="sm mut">${deerDet.length} photos · ${dVis.filter(v=>v.recs.some(x=>(x.labels||[]).includes('Buck'))).length} with a buck · visits, not unique deer</div></div>
      <div class="card"><div class="num n2">${obs.filter(r=>r.kind==='sit').reduce((a,r)=>a+r.deer,0)}</div><div class="mut">deer seen from stands</div><div class="sm mut">over ${c.records.filter(r=>r.kind==='sit'&&r.t>t-7*DAY).length} logged sits</div></div></div>
-    <section class="sec"><div class="sech"><h2>By stand · 7 days</h2></div><div class="bars">${topS.map(([id,n])=>`<div class="bar"><a href="${id.startsWith('cam:')?'#cameras':'#stand-'+esc(id)}">${esc(id.startsWith('cam:')?(c.cameras.find(k=>k.id===id.slice(4))?.name||'Camera')+' (camera)':standById(c,id)?.name||id)}</a><div class="tr"><i style="width:${100*n/mx}%"></i></div><span class="v">${n}</span></div>`).join('')||'<div class="empty">Nothing recorded.</div>'}</div>
+    <section class="sec"><div class="sech"><h2>By stand · 7 days</h2></div><div class="bars">${topS.map(([id,n])=>`<div class="bar"><a href="${id.startsWith('cam:')?'#cameras':'#stand-'+esc(id)}">${esc(id.startsWith('cam:')?(c.cameras.find(k=>k.id===id.slice(4))?.name||'Camera')+' (camera)':standName(c,id)||id)}</a><div class="tr"><i style="width:${100*n/mx}%"></i></div><span class="v">${n}</span></div>`).join('')||'<div class="empty">Nothing recorded.</div>'}</div>
      <p class="sm mut" style="margin-top:8px">Deer visits (photos from one camera within 15 minutes count once) plus sightings from stands. Favours stands with cameras.</p></section>
     <section class="sec"><div class="sech"><h2>Latest</h2>${prov('demo')}</div><div class="list">${obs.slice(0,12).map(r=>activityRow(c,r)).join('')}</div></section>`;
   }else if(tab==='historical'){
@@ -377,7 +378,7 @@ function vWildlife(){
     ${statusBox('unk','Camp-wide projections: not enough evidence yet','Needs at least a full season of timestamped camera and sit records with matching weather history, plus camera uptime. Until then BuckBase shows observed and historical data only.')}
     <section class="sec"><div class="sech"><h2>Recurring individual deer</h2>${prov('demo')}</div>
     ${pats.map(p=>`<div class="card"><div class="row sp"><h3>${esc(p.name)}</h3>${p.level==='established'?stat('ok','Established pattern'):p.level==='candidate'?stat('warn','Possible pattern'):stat('unk','No pattern')}</div>
-      <div class="list" style="margin-top:10px">${p.ds.map(d=>`<div class="li"><span class="grow">${esc(fDT(d.t,c.tz))}</span><span class="mut sm">${esc(standById(c,d.standId)?.name||'')}</span></div>`).join('')}</div>
+      <div class="list" style="margin-top:10px">${p.ds.map(d=>`<div class="li"><span class="grow">${esc(fDT(d.t,c.tz))}</span><span class="mut sm">${esc(standName(c,d.standId)||'')}</span></div>`).join('')}</div>
       <p style="margin-top:10px">${p.rep?`${p.rep.length} detections share the same weekday and time (${esc(fDay(p.rep[0].t,c.tz).split(',')[0])}s around ${esc(fTime(p.rep[0].t,c.tz))}) across ${p.weeks} week${p.weeks>1?'s':''}. A pattern is marked established at 4+ repeats over 3+ weeks.`:'No repeat yet.'}</p>
       <p class="sm mut" style="margin-top:6px">Identity is a member's judgment from photos; BuckBase does not identify individual deer automatically.</p></div>`).join('')||'<div class="empty">No individually identified deer yet.</div>'}</section>`;
   }
@@ -545,7 +546,7 @@ function vManage(){
    <div class="card"><div class="row sp"><h2>Members · ${c.members.length}</h2><a class="btn ghost" href="#families">Families</a><button class="btn cu" data-act="invite">${I.chat}Invite someone</button></div><div class="list" style="margin-top:8px">${c.members.map(m=>`<button class="li" data-act="member" data-id="${esc(m.id)}" style="width:100%;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;cursor:pointer"><span class="grow"><b>${famDot(c,m.name)}${esc(m.name)}</b><div class="sm mut">${esc(famOf(c,m.name)?.name||'')} · since ${esc((m.since||'').slice(0,4))}</div></span><span class="sm mut">${esc(m.role)}</span></button>`).join('')}</div>
      ${c.invites.length?`<h3 style="margin-top:14px">Invites</h3><div class="list" style="margin-top:6px">${c.invites.slice(0,6).map(inv=>{const st=inviteState(inv);return `<div class="li"><div class="grow"><b style="letter-spacing:.06em">${esc(fmtCode(inv.code))}</b>${inv.note?' · '+esc(inv.note):''}<div class="sm mut">${esc(inv.role)} · used ${inv.uses}${inv.max?'/'+inv.max:''} · ${esc(fAgo(inv.created))}</div></div>${st==='Active'?`<button class="btn" data-act="shareInv" data-id="${esc(inv.code)}">Send</button><button class="btn ghost" data-act="revokeInv" data-id="${esc(inv.code)}">Turn off</button>`:stat('unk',st)}</div>`}).join('')}</div>`:''}
      <p class="sm mut" style="margin-top:6px">Admins can edit stands, delete records and manage members. Members can log hunts, sightings and camera notes.</p></div>
-   <div class="card"><h2>Reservations</h2><div class="list" style="margin-top:8px">${c.reservations.map(r=>`<div class="li"><div class="grow"><b>${esc(standById(c,r.standId)?.name||'?')}</b><div class="sm mut">${esc(sesLabel(c,r.ymd,r.session))} · ${esc(r.by)}</div></div>${srcChip(r)}</div>`).join('')||'<div class="empty">None.</div>'}</div></div>
+   <div class="card"><h2>Reservations</h2><div class="list" style="margin-top:8px">${c.reservations.map(r=>`<div class="li"><div class="grow"><b>${esc(standName(c,r.standId)||'?')}</b><div class="sm mut">${esc(sesLabel(c,r.ymd,r.session))} · ${esc(r.by)}</div></div>${srcChip(r)}</div>`).join('')||'<div class="empty">None.</div>'}</div></div>
    <div class="card"><h2>Food plots</h2><div class="list" style="margin-top:8px">${c.plots.map(p=>`<div class="li"><div class="grow"><b>${esc(p.name)}</b><div class="sm mut">${p.acres} ac · ${esc(p.crop)} · planted ${esc(fAgo(p.planted))}</div></div></div>`).join('')||'<div class="empty">None.</div>'}</div></div>
    <div class="card"><h2>Camp rules</h2><p style="margin-top:8px">${esc(c.rules||'None written.')}</p></div>
    <div class="card"><h2>Camp settings</h2><dl class="kv" style="margin-top:8px"><dt>Name</dt><dd>${esc(c.name)}</dd><dt>Location</dt><dd>${esc(c.place)}</dd><dt>Game</dt><dd>${esc((c.species||[]).join(', '))}</dd><dt>Daylight point</dt><dd>${c.lat}, ${c.lon}</dd><dt>Time zone</dt><dd>${esc(c.tz)}</dd></dl>
@@ -664,7 +665,7 @@ function dayDialog(c,ymd){
   openDialog(fDayLong(ymdDate(c,ymd),c.tz),`
    <h3 style="margin-top:14px">Seasons open</h3>${di.seasons.length?`<ul class="why">${di.seasons.map(e=>`<li>${I.cal}<span>${esc(e.name)}</span></li>`).join('')}</ul>`:'<p class="mut">No seasons open.</p>'}
    ${di.events.length?`<h3 style="margin-top:14px">Camp</h3><ul class="why">${di.events.map(e=>`<li>${I.tool}<span>${esc(e.name)}${e.status==='Suggested'?' (suggested)':''}</span></li>`).join('')}</ul>`:''}
-   ${di.plans.length?`<h3 style="margin-top:14px">Saved hunts</h3><ul class="why">${di.plans.map(p=>`<li>${I.plans}<span>${p.session==='AM'?'Morning':'Evening'} · ${p.standIds.map(id=>esc(standById(c,id)?.name||'')).join(', ')}</span></li>`).join('')}</ul>`:''}
+   ${di.plans.length?`<h3 style="margin-top:14px">Saved hunts</h3><ul class="why">${di.plans.map(p=>`<li>${I.plans}<span>${p.session==='AM'?'Morning':'Evening'} · ${p.standIds.map(id=>esc(standName(c,id)||'')).join(', ')}</span></li>`).join('')}</ul>`:''}
    ${di.draws.length?`<h3 style="margin-top:14px">Stand draw</h3>${di.draws.map(d=>`<p>${d.order.map((o,i)=>`${i+1}. ${esc(o.name)} → ${esc(standById(c,d.picks[o.name])?.name||'pass')}`).join('<br>')}</p>`).join('')}`:''}
    ${di.projects.length?`<h3 style="margin-top:14px">Projects due</h3><ul class="why">${di.projects.map(p=>`<li>${I.tool}<span>${esc(p.title)}</span></li>`).join('')}</ul>`:''}
    <div class="row dbtns" style="margin-top:18px"><button type="button" class="btn cu grow" data-act="addEvent" data-k="work" data-y="${ymd}">Suggest work weekend</button><button type="button" class="btn grow" data-act="addEvent" data-k="event" data-y="${ymd}">Add event</button>
@@ -728,7 +729,7 @@ function vKills(){
   const sf=UI.ks??'all',spf=UI.ksp||'All';
   const list=all.filter(r=>(sf==='all'||seasonYearOf(ymdOf(r.t,c.tz))===+sf)&&(spf==='All'||kSpecies(r)===spf));
   const by=k=>{const o={};list.forEach(r=>{const v=k(r);o[v]=(o[v]||0)+1});return Object.entries(o).sort((a,b)=>b[1]-a[1])};
-  const sp=by(kSpecies),hu=by(r=>r.hunter||'—'),st=by(r=>standById(c,r.standId)?.name||'Other');
+  const sp=by(kSpecies),hu=by(r=>r.hunter||'—'),st=by(r=>standName(c,r.standId)||'Other');
   const species=[...new Set(all.map(kSpecies))];
   return shell('kills',`${head('Kills',`${all.length} recorded at ${esc(c.name)} since ${all.length?esc(String(new Date(all[all.length-1].t).getFullYear())):'—'}.`)}
   <button class="btn big cu" data-act="addKill" data-id="">${I.target}Add a kill</button>
@@ -740,7 +741,7 @@ function vKills(){
    ${st[0]?`<div class="card"><div class="num" style="font-size:20px">${esc(st[0][0])}</div><div class="mut sm">top stand · ${st[0][1]}</div></div>`:''}</div>
   <div class="kgrid" style="margin-top:16px">${list.map((r,i)=>{const ph=r.harvest.photos||[];return `<button class="kcard" data-act="kill" data-id="${esc(r.id)}" style="animation-delay:${Math.min(i,12)*40}ms">
     <div class="ph">${ph[0]?`<img data-photo="${esc(ph[0])}" alt="Photo of ${esc(kSpecies(r))}">`:killArt(kSpecies(r),hashStr(r.id))}${ph.length>1?`<span class="cnt">${ph.length} photos</span>`:''}</div>
-    <div class="kb"><b>${esc(kSpecies(r))}</b>${kDet(r)?` <span class="mut">· ${esc(kDet(r))}</span>`:''}<div class="sm">${esc(r.hunter||'')} · ${esc(standById(c,r.standId)?.name||'Other')}</div><div class="sm mut">${esc(fDay(r.t,c.tz))}, ${new Date(r.t).getFullYear()}</div></div></button>`}).join('')||'<div class="empty">No kills match.</div>'}</div>`);
+    <div class="kb"><b>${esc(kSpecies(r))}</b>${kDet(r)?` <span class="mut">· ${esc(kDet(r))}</span>`:''}<div class="sm">${esc(r.hunter||'')} · ${esc(standName(c,r.standId)||'Other')}</div><div class="sm mut">${esc(fDay(r.t,c.tz))}, ${new Date(r.t).getFullYear()}</div></div></button>`}).join('')||'<div class="empty">No kills match.</div>'}</div>`);
 }
 function killDialog(c,r,standId){
   const isNew=!r;const t=r?r.t:now();
@@ -773,7 +774,7 @@ function killDetail(c,r){
   openDialog(`${kSpecies(r)}${kDet(r)?' · '+esc(kDet(r)):''}`,`
    ${ph.length?`<div class="photos" style="margin-top:14px">${ph.map(id=>`<div class="ph"><img data-photo="${esc(id)}" alt="Kill photo"></div>`).join('')}</div>`:`<div class="ph" style="margin-top:14px;border-radius:6px">${killArt(kSpecies(r),hashStr(r.id))}</div>`}
    <label for="kp" class="btn" style="margin-top:10px;width:100%">${I.photo} Add photos</label><input id="kp" type="file" accept="image/*" multiple class="sr" data-act="killPhotos" data-id="${esc(r.id)}">
-   <dl class="kv" style="margin-top:14px"><dt>Hunter</dt><dd>${esc(r.hunter||'—')}</dd><dt>Stand</dt><dd>${esc(standById(c,r.standId)?.name||'Other')}</dd><dt>When</dt><dd>${esc(fDayLong(r.t,c.tz))}, ${new Date(r.t).getFullYear()} · ${esc(fTime(r.t,c.tz))}</dd><dt>Season</dt><dd>${seasonLabel(seasonYearOf(ymdOf(r.t,c.tz)))}</dd>${r.notes?`<dt>Notes</dt><dd>${esc(r.notes)}</dd>`:''}</dl>
+   <dl class="kv" style="margin-top:14px"><dt>Hunter</dt><dd>${esc(r.hunter||'—')}</dd><dt>Stand</dt><dd>${esc(standName(c,r.standId)||'Other')}</dd><dt>When</dt><dd>${esc(fDayLong(r.t,c.tz))}, ${new Date(r.t).getFullYear()} · ${esc(fTime(r.t,c.tz))}</dd><dt>Season</dt><dd>${seasonLabel(seasonYearOf(ymdOf(r.t,c.tz)))}</dd>${r.notes?`<dt>Notes</dt><dd>${esc(r.notes)}</dd>`:''}</dl>
    <div class="row" style="margin-top:16px"><button type="button" class="btn grow" data-act="editKill" data-id="${esc(r.id)}">${I.edit}Edit</button>${can(c,'admin')?`<button type="button" class="btn danger grow" data-act="delKill" data-id="${esc(r.id)}">Delete</button>`:''}</div>`);
   hydratePhotos(dlg);
 }
@@ -808,7 +809,7 @@ function vDraw(){
     const cur=D.order[D.turn];
     body=`<div class="bag ${D.justDrew?'shake':''}" id="bag">${D.order.map((o,i)=>`<div style="display:grid;justify-items:center;gap:6px;color:var(--onslate)">${pokerChip(o.chip,i,!D.justDrew,0)}<span class="sm" style="font-weight:700">${esc(o.name)}</span></div>`).join('')}</div>
      <section class="sec" style="${D.justDrew?`animation-delay:${1200+D.order.length*450}ms`:''}"><div class="sech"><h2>Pick order</h2><span class="sm mut">${esc(sesLabel(c,D.ymd,D.ses))}</span></div>
-      <div class="list order">${D.order.map((o,i)=>{const pk=D.picks[o.name];return `<div class="drawrow ${i===D.turn&&D.phase==='picking'?'up':''}">${pokerChip(o.chip,i,true)}<div><b style="font-size:19px">${i+1}. ${famDot(c,o.name)}${esc(o.name)}</b><div class="sm ${pk?'':'mut'}">${pk===undefined?(i===D.turn?'Picking now…':'Waiting'):pk?'→ '+esc(standById(c,pk)?.name):'Passed'}</div></div>${i===D.turn&&D.phase==='picking'?`<button class="btn" data-act="drawPass">Pass</button>`:''}</div>`}).join('')}</div></section>
+      <div class="list order">${D.order.map((o,i)=>{const pk=D.picks[o.name];return `<div class="drawrow ${i===D.turn&&D.phase==='picking'?'up':''}">${pokerChip(o.chip,i,true)}<div><b style="font-size:19px">${i+1}. ${famDot(c,o.name)}${esc(o.name)}</b><div class="sm ${pk?'':'mut'}">${pk===undefined?(i===D.turn?'Picking now…':'Waiting'):pk?'→ '+esc(standName(c,pk)):'Passed'}</div></div>${i===D.turn&&D.phase==='picking'?`<button class="btn" data-act="drawPass">Pass</button>`:''}</div>`}).join('')}</div></section>
      ${D.phase==='picking'?`<section class="sec" style="${D.justDrew?`animation-delay:${1400+D.order.length*450}ms`:''}"><div class="sech"><h2>${esc(cur.name)}, pick a stand</h2><span class="sm mut">best fit first</span></div>
       <div class="list">${avail.slice(0,UI.drawAll?99:10).map(x=>`<div class="li"><div class="grow"><b><span class="tier ${esc(x.stand.tier)}">${esc(x.stand.tier)}</span>${esc(x.stand.name)}</b><div class="sm mut">${esc((x.reasons[0]||['',''])[1])}${x.stand.crossing?' · creek':''}</div></div>${x.fit!=null?`<div class="fit"><b>${x.fit}</b><small class="mut">fit</small></div>`:''}<button class="btn cu" data-act="drawTake" data-id="${esc(x.stand.id)}">Take it</button></div>`).join('')}</div>
       ${avail.length>10&&!UI.drawAll?`<button class="btn ghost" data-act="drawAll">Show all ${avail.length} open stands</button>`:''}</section>`
@@ -896,7 +897,7 @@ function vHistory(){
   // timeline
   const tl=[[`${founded}-08-01`,`${c.name} founded`,'Camp starts its first season.','found']];
   mem.forEach(m=>tl.push([m.since,`${m.name} joined`,m.note||m.role,'join']));
-  recs.forEach(([t,v,r])=>tl.push([ymdOf(r.t,c.tz),`${t}: ${v}`,`${r.hunter} at ${standById(c,r.standId)?.name||'camp'}`,'rk']));
+  recs.forEach(([t,v,r])=>tl.push([ymdOf(r.t,c.tz),`${t}: ${v}`,`${r.hunter} at ${standName(c,r.standId)||'camp'}`,'rk']));
   const bestS=years.slice().sort((a,b)=>bySeason[b].length-bySeason[a].length)[0];if(bestS!=null)tl.push([`${bestS+1}-02-15`,`Best season: ${seasonLabel(bestS)}`,`${bySeason[bestS].length} kills`,'season']);
   c.projects.filter(p=>p.status==='Done').forEach(p=>tl.push([p.due||ymdOf(p.created,c.tz),`Done: ${p.title}`,p.assignee||'','pj']));
   tl.sort((a,b)=>a[0].localeCompare(b[0]));
@@ -907,8 +908,8 @@ function vHistory(){
   <section class="sec"><div class="sech"><h2>Members</h2>${can(c,'admin')?`<button class="btn" data-act="invite">${I.plus}Invite someone</button>`:''}</div>
    ${famGroups(c).map(({f,ms})=>`<h3 class="famh"><i class="fdot big" style="background:${f.color}"></i>${esc(f.name)} <span class="sm mut">· ${ms.length}</span></h3><div class="mgrid">${[...ms].sort((a,b)=>(a.since||'').localeCompare(b.since||'')).map((m,i)=>memberCard(c,m,i)).join('')}</div>`).join('')}
    <p class="sm mut" style="margin-top:6px">The ring is how much of the camp's history each member has been part of. <a href="#families">Manage families</a> · <a href="#fame">Hall of Fame</a></p></section>
-  ${recs.length?`<section class="sec"><div class="sech"><h2>Camp records</h2><a href="#kills">All kills</a></div><div class="grid2">${recs.map(([t,v,r])=>`<button class="card rec" data-act="kill" data-id="${esc(r.id)}"><div class="mut sm">${esc(t)}</div><div class="num n1">${esc(v)}</div><div>${esc(r.hunter)} · ${esc(standById(c,r.standId)?.name||'—')}</div><div class="sm mut">${esc(fDay(r.t,c.tz))}, ${new Date(r.t).getFullYear()}</div></button>`).join('')}</div></section>`:''}
-  <section class="sec"><div class="sech"><h2>Season by season</h2></div><div class="bars">${years.map(y=>{const a=bySeason[y];const th=tally(a,r=>r.hunter),ts=tally(a,r=>standById(c,r.standId)?.name);const n=s=>a.filter(r=>kSpecies(r)===s).length;
+  ${recs.length?`<section class="sec"><div class="sech"><h2>Camp records</h2><a href="#kills">All kills</a></div><div class="grid2">${recs.map(([t,v,r])=>`<button class="card rec" data-act="kill" data-id="${esc(r.id)}"><div class="mut sm">${esc(t)}</div><div class="num n1">${esc(v)}</div><div>${esc(r.hunter)} · ${esc(standName(c,r.standId)||'—')}</div><div class="sm mut">${esc(fDay(r.t,c.tz))}, ${new Date(r.t).getFullYear()}</div></button>`).join('')}</div></section>`:''}
+  <section class="sec"><div class="sech"><h2>Season by season</h2></div><div class="bars">${years.map(y=>{const a=bySeason[y];const th=tally(a,r=>r.hunter),ts=tally(a,r=>standName(c,r.standId));const n=s=>a.filter(r=>kSpecies(r)===s).length;
     return `<div class="bar hist"><span><b>${seasonLabel(y)}</b></span><div><div class="tr"><i style="width:${100*a.length/mx}%"></i></div><div class="sm mut">${[['Buck','buck','bucks'],['Doe','doe','does'],['Hog','hog','hogs']].filter(([k])=>n(k)).map(([k,a,b])=>`${n(k)} ${n(k)===1?a:b}`).join(' · ')}${th?` · top: ${esc(th[0])}`:''}${ts?` · ${esc(ts[0])}`:''}</div></div><span class="v">${a.length}</span></div>`}).join('')||'<div class="empty">No kills logged yet.</div>'}</div></section>
   <section class="sec"><div class="sech"><h2>Timeline</h2></div><ol class="tl">${tl.map(([d,t,sub,k])=>`<li class="${k}"><span class="tld">${esc(d.slice(0,4))}</span><div><b>${esc(t)}</b>${sub?`<div class="sm mut">${esc(sub)}</div>`:''}</div></li>`).join('')}</ol></section>`);
 }
@@ -916,7 +917,7 @@ function memberDialog(c,m){
   const st=memberStats(c,m);
   openDialog(m.name,`<p class="mut" style="margin-top:12px">${famOf(c,m.name)?famDot(c,m.name)+esc(famOf(c,m.name).name)+' family · ':''}${esc(m.role)} · member since ${esc(fmtr('UTC',{month:'long',year:'numeric'}).format(new Date(m.since+'T12:00Z')))} · ${st.seasons} seasons</p>
    <div class="stats" style="margin-top:12px"><div class="card"><div class="num n2">${st.ks.length}</div><div class="sm mut">kills</div></div><div class="card"><div class="num n2">${st.ks.filter(r=>kSpecies(r)==='Buck').length}</div><div class="sm mut">bucks</div></div><div class="card"><div class="num n2">${st.sits}</div><div class="sm mut">hunts logged</div></div></div>
-   ${st.ks.length?`<h3 style="margin-top:16px">Kills</h3><div class="list" style="margin-top:8px">${st.ks.slice(0,12).map(r=>`<button type="button" class="li" data-act="kill" data-id="${esc(r.id)}" style="width:100%;border:0;background:none;text-align:left;cursor:pointer"><div class="grow"><b>${esc(kSpecies(r))}</b>${r.harvest.detail?' · '+esc(r.harvest.detail):''}<div class="sm mut">${esc(fDay(r.t,c.tz))}, ${new Date(r.t).getFullYear()} · ${esc(standById(c,r.standId)?.name||'—')}</div></div></button>`).join('')}</div>`:''}
+   ${st.ks.length?`<h3 style="margin-top:16px">Kills</h3><div class="list" style="margin-top:8px">${st.ks.slice(0,12).map(r=>`<button type="button" class="li" data-act="kill" data-id="${esc(r.id)}" style="width:100%;border:0;background:none;text-align:left;cursor:pointer"><div class="grow"><b>${esc(kSpecies(r))}</b>${r.harvest.detail?' · '+esc(r.harvest.detail):''}<div class="sm mut">${esc(fDay(r.t,c.tz))}, ${new Date(r.t).getFullYear()} · ${esc(standName(c,r.standId)||'—')}</div></div></button>`).join('')}</div>`:''}
    ${can(c,'admin')?`<details class="more" style="margin-top:12px"><summary>Edit member</summary><form id="mf">${fld('mname','Name',m.name,'text','required')}${sel('mrole','Role',['Member','Admin'],m.role)}${sel('mfam','Family',[['','None'],...c.families.map(f=>[f.id,f.name])],m.familyId||'')}${fld('msince','Member since',m.since,'date')}
      <div class="row" style="margin-top:12px"><button type="button" class="btn pri grow" data-act="saveMember" data-id="${esc(m.id)}">Save</button>${m.name!==c.me?`<button type="button" class="btn danger grow" data-act="removeMember" data-id="${esc(m.id)}">Remove from camp</button>`:''}</div></form></details>`:''}`);
 }
@@ -1092,7 +1093,7 @@ function wPoster(c,w,i){
    <span class="pin" aria-hidden="true"></span><div class="ptop">${w.status==='Pass'?'Let him walk':harv?'Taken':'Wanted'}</div>
    <div class="pph">${w.photos?.[0]?`<img data-photo="${esc(w.photos[0])}" alt="${esc(w.name)}">`:antlerArt(w.pts,hashStr(w.id))}</div>
    <div class="pname">“${esc(w.name)}”</div><div class="pdesc">${w.pts?w.pts+' pt':''}${w.age?' · ~'+esc(w.age)+' yrs':''}</div>
-   <div class="pinfo">${harv?`Taken by ${esc(w.killedBy||'—')}${w.killedOn?' · '+esc(fDay(ymdDate(c,w.killedOn),c.tz)):''}`:last?`Last seen ${esc(fAgo(last.t))} · ${esc(standById(c,last.standId)?.name||'—')}`:'No sightings yet'}</div>
+   <div class="pinfo">${harv?`Taken by ${esc(w.killedBy||'—')}${w.killedOn?' · '+esc(fDay(ymdDate(c,w.killedOn),c.tz)):''}`:last?`Last seen ${esc(fAgo(last.t))} · ${esc(standName(c,last.standId)||'—')}`:'No sightings yet'}</div>
    <div class="pfoot">${ss.length} sighting${ss.length===1?'':'s'} · ${esc(w.rule||'')}</div>
    ${harv?'<span class="stamp">Harvested</span>':''}</a>`;
 }
@@ -1130,7 +1131,7 @@ function vWantedOne(id){
     <div class="row" style="margin-top:10px">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=>`<span class="wdc ${wd[i]?'on':''}">${d}${wd[i]?` <b>${wd[i]}</b>`:''}</span>`).join('')}</div>
     ${pat&&pat.rep?`<p style="margin-top:10px">${stat(pat.level==='established'?'ok':'warn',pat.level==='established'?'Pattern':'Possible pattern')} ${pat.rep.length} camera photos on ${esc(fDay(pat.rep[0].t,c.tz).split(',')[0])}s around ${esc(fTime(pat.rep[0].t,c.tz))}.</p>`:''}
     <p class="sm mut" style="margin-top:6px">${w.buckId?'Camera photos tagged with this buck are added automatically. ':''}Sightings are members' calls — the same deer can't be confirmed from every photo.</p></section>
-   <section class="sec"><div class="sech"><h2>Sightings</h2></div><ol class="tl">${ss.map(x=>`<li class="${x.cam?'join':'rk'}"><span class="tld">${esc(fDay(x.t,c.tz).replace(/^\w+, /,''))}</span><div><b>${esc(standById(c,x.standId)?.name||'Unknown')}</b> <span class="sm mut">${esc(fTime(x.t,c.tz))}</span><div class="sm">${x.cam?'':esc(x.by)+(x.note?' — ':'')}${esc(x.note||'')}</div></div></li>`).join('')||'<p class="mut">No sightings yet.</p>'}</ol></section>`);
+   <section class="sec"><div class="sech"><h2>Sightings</h2></div><ol class="tl">${ss.map(x=>`<li class="${x.cam?'join':'rk'}"><span class="tld">${esc(fDay(x.t,c.tz).replace(/^\w+, /,''))}</span><div><b>${esc(standName(c,x.standId)||'Unknown')}</b> <span class="sm mut">${esc(fTime(x.t,c.tz))}</span><div class="sm">${x.cam?'':esc(x.by)+(x.note?' — ':'')}${esc(x.note||'')}</div></div></li>`).join('')||'<p class="mut">No sightings yet.</p>'}</ol></section>`);
 }
 function wantedDialog(c,w){
   const isNew=!w;w=w||{name:'',desc:'',pts:'',age:'',rule:'Shooter — any adult member',status:'Wanted',photos:[],sightings:[]};
@@ -1783,7 +1784,7 @@ function vSetup(){
   else if(step==='cameras')body=`<h2>Your cameras</h2>
     <p class="mut" style="margin:8px 0 14px">${TACSYNC?`Tactacam is syncing — ${TACSYNC.cameras.length} cameras found.`:'Add your Tactacam cameras by name and which stand each one watches. Automatic photo sync gets switched on by whoever runs your BuckBase site.'}</p>
     ${TACSYNC&&STORE.tacCamp!==c.id?`<button class="btn big cu" data-act="tacUseCamp">Use Tactacam photos in ${esc(c.name)}</button>`:`<button class="btn big cu" data-act="editCam" data-id="">${I.plus}Add a camera</button>`}
-    ${c.cameras.length?`<div class="list" style="margin-top:12px">${c.cameras.map(k=>`<div class="li"><b class="grow">${esc(k.name)}</b><span class="sm mut">${esc(standById(c,k.standId)?.name||'')}</span></div>`).join('')}</div>`:''}`;
+    ${c.cameras.length?`<div class="list" style="margin-top:12px">${c.cameras.map(k=>`<div class="li"><b class="grow">${esc(k.name)}</b><span class="sm mut">${esc(standName(c,k.standId)||'')}</span></div>`).join('')}</div>`:''}`;
   else if(step==='invite')body=`<h2>Invite your camp</h2>
     <p class="mut" style="margin:8px 0 14px">Send a link by text. They tap it, type their name, and they're in — you can put them in their family as you go.</p>
     <button class="btn big cu" data-act="invite">${I.chat}Invite someone</button>`;
@@ -1947,7 +1948,7 @@ function bulkPreview(c){
   const rows=BULK.rows,cols=BULK.cols;const ask=rows.filter(r=>r.ask);const grid=rows.some(r=>!r.dirOrder&&r.g);
   const used=new Set(rows.map(r=>r.match).filter(m=>m&&m!=='new'&&m!=='skip'));
   const missing=c.stands.filter(s=>!used.has(s.id));
-  const nm=id=>esc(standById(c,id)?.name||'');
+  const nm=id=>esc(standName(c,id)||'');
   const opts=(r)=>{const head=[['','Pick one…'],...r.cand.map(id=>[id,standById(c,id).name+(used.has(id)&&r.match!==id?' (taken)':'')])];const rest=c.stands.filter(s=>!r.cand.includes(s.id)).sort((a,b)=>a.name.localeCompare(b.name)).map(s=>[s.id,s.name]);
     return [...(r.ask?head:[]),['new','➕ New stand'],['skip','Skip this row'],...(r.ask?[]:r.cand.map(id=>[id,standById(c,id).name])),...rest].filter((o,i,a)=>a.findIndex(x=>x[0]===o[0])===i)};
   const msel=(r,i)=>`<select data-bk="${i}" data-k="match" aria-label="Which stand is ${esc(r.name)}" class="${r.ask&&!r.match?'needpick':''}">${opts(r).map(([v,t])=>`<option value="${esc(v)}" ${r.match===v?'selected':''}>${esc(t)}</option>`).join('')}</select>`;
@@ -2116,7 +2117,7 @@ function planDialog(c,p){
   const ids=[...new Set([...p.standIds,...c.shortlist])];
   openDialog(isNew?'Monitor these stands':'Edit hunt plan',`
    ${sel('ymd','Hunt day',days.map(d=>[d,fDay(atLocal(d,'12:00',c.tz),c.tz)]),p.ymd)}${sel('session','Session',[['AM','Morning'],['PM','Evening']],p.session)}
-   <label>Candidate stands</label><div class="chips">${ids.map(id=>`<label><input type="checkbox" name="st" data-multi value="${esc(id)}" ${p.standIds.includes(id)?'checked':''}>${esc(standById(c,id)?.name||id)}</label>`).join('')}</div>
+   <label>Candidate stands</label><div class="chips">${ids.map(id=>`<label><input type="checkbox" name="st" data-multi value="${esc(id)}" ${p.standIds.includes(id)?'checked':''}>${esc(standName(c,id)||id)}</label>`).join('')}</div>
    <p class="hint">Saving doesn't reserve a stand. Reserve from the picker if you want to hold it.</p>
    <div class="f3">${fld('brief','Briefing at',p.brief,'time','required')}${fld('depart','Leave camp',p.depart,'time')}${fld('end','Done by',p.end,'time','required')}</div>
    <label>Notify me about</label>${[['briefing','Morning-of briefing'],['changes','Meaningful changes only (wind shift ≥45°, best stand changes, stand unavailable, creek or rain changes)'],['depart','Departure reminder'],['checkin','“How was your hunt?” afterwards']].map(([k,l])=>`<label class="check"><input type="checkbox" name="n_${k}" ${p.notify[k]?'checked':''}>${l}</label>`).join('')}
@@ -2140,7 +2141,7 @@ function checkinDialog(c,p){
   dlg.dataset.plan=p.id;
 }
 function checkinDetails(c,p,outcome){
-  const opts=p.standIds.map(id=>[id,standById(c,id)?.name||'Removed stand']).concat(c.stands.filter(s=>!p.standIds.includes(s.id)).map(s=>[s.id,s.name]));
+  const opts=p.standIds.map(id=>[id,standName(c,id)||'Removed stand']).concat(c.stands.filter(s=>!p.standIds.includes(s.id)).map(s=>[s.id,s.name]));
   openDialog(outcome==='Saw nothing'?'Logged: nothing seen':outcome,`
    ${sel('stand','Stand you hunted',opts,p.standIds[0])}
    ${outcome!=='Saw nothing'?`<div class="f2"><div>${stepper('bucks','Bucks',0)}</div><div>${stepper('does','Does',outcome==='Saw wildlife'?1:0)}</div></div>
@@ -2176,6 +2177,27 @@ function recordDialog(c,kind,standId){
 function gradePicker(wind,pre='w_'){
   return `<div class="gpick">${DIRS.map(d=>`<div class="gprow" role="radiogroup" aria-label="${d} wind grade"><b>${d}</b>${[...GRADES].reverse().map(g=>{const v=gradeVal(g);return `<label class="gchip g-${g}"><input type="radio" name="${pre}${d}" value="${v}" ${(wind[d]||0)===v?'checked':''}><span>${g}</span></label>`}).join('')}</div>`).join('')}</div>`;
 }
+/* Deleting a stand never deletes what's tied to it: cameras, feeders, plots, hunts, kills and sightings
+   move to the stand you pick (or stay on record under the old name). */
+function delStandDialog(c,s){
+  const cams=c.cameras.filter(x=>x.standId===s.id),feeds=c.feeders.filter(x=>x.standId===s.id),plots=c.plots.filter(x=>x.standId===s.id);
+  const recs=c.records.filter(r=>r.standId===s.id&&r.src!=='tactacam');const sits=recs.filter(r=>r.kind==='sit').length,kills=recs.filter(r=>r.harvest).length,other=recs.length-sits-kills;
+  const photos=c.records.filter(r=>r.src==='tactacam'&&cams.some(k=>k.id===r.cameraId)).length;
+  const items=[cams.length&&`${cams.length} camera${cams.length>1?'s':''}${photos?` (${photos.toLocaleString()} photos)`:''}`,feeds.length&&`${feeds.length} feeder${feeds.length>1?'s':''}`,plots.length&&`${plots.length} food plot${plots.length>1?'s':''}`,sits&&`${sits} logged hunt${sits>1?'s':''}`,kills&&`${kills} kill${kills>1?'s':''}`,other&&`${other} other record${other>1?'s':''} (sightings, notes)`].filter(Boolean);
+  if(!items.length)return confirmDialog(`Delete ${s.name}?`,'Nothing is tied to this stand. This can’t be undone.','Delete stand',()=>finishDel(c,s,null));
+  openDialog(`Delete ${s.name}?`,`<p style="margin-top:12px"><b>${esc(s.name)}</b> has ${items.join(', ')}. Nothing gets deleted with it.</p>
+   ${standPick({...c,stands:c.stands.filter(x=>x.id!==s.id)},'moveTo','','Move all of it to','Type a stand…')}
+   <p class="hint">Pick where these belong now — for example the stand that replaced it. Photos always stay with their camera.</p>
+   <label class="check"><input type="checkbox" name="keepOld">Don't move anything — keep the history under “${esc(s.name)} (removed)” and leave cameras and feeders without a stand</label>`,
+   {submit:'Delete stand',danger:true,onSubmit:v=>{const to=v.moveTo&&v.moveTo!==s.id&&standById(c,v.moveTo);if(!to&&!v.keepOld)throw Error('Pick a stand to move everything to, or tick “Don’t move anything”.');finishDel(c,s,to||null)}});
+}
+function finishDel(c,s,to){
+  for(const a of [c.cameras,c.feeders,c.plots])for(const x of a)if(x.standId===s.id){x.standId=to?to.id:null;x.edited=true}
+  if(to){for(const r of c.records)if(r.standId===s.id&&r.src!=='tactacam'){r.standId=to.id;r.movedFrom=s.name}if(!to.cameraId&&c.cameras.some(k=>k.standId===to.id))to.cameraId=c.cameras.find(k=>k.standId===to.id).id}
+  else{c.formerStands=c.formerStands||{};c.formerStands[s.id]=s.name+' (removed)'}
+  (c.reservations||[]).forEach(r=>{if(r.standId===s.id)r.standId=to?to.id:r.standId});
+  c.stands=c.stands.filter(x=>x.id!==s.id);c.shortlist=(c.shortlist||[]).filter(x=>x!==s.id);applyTacSync();
+  if(location.hash.startsWith('#stand-'))location.hash='stands';toast(to?`${s.name} deleted — everything moved to ${to.name}`:`${s.name} deleted — history kept`)}
 function standDialog(c,s){
   const isNew=!s;s=s||{name:'',tier:'B',type:'Ladder',wind:Object.fromEntries(DIRS.map(d=>[d,0])),travel:10,crossing:false,route:'',coords:'',link:'',notes:'',condition:'Good',feederId:null,cameraId:null,plotId:null};
   openDialog(isNew?'Add stand':'Edit stand',`
@@ -2207,7 +2229,7 @@ function standDialog(c,s){
    }});
 }
 function feederDialog(c,f,standId){
-  const isNew=!f;f=f||{name:(standById(c,standId)?.name||'New')+' feeder',standId:standId||'',capacity:300,fillLb:0,fillT:now(),rate:.2,sec:6,cycles:3,bagLb:50,notes:''};
+  const isNew=!f;f=f||{name:(standName(c,standId)||'New')+' feeder',standId:standId||'',capacity:300,fillLb:0,fillT:now(),rate:.2,sec:6,cycles:3,bagLb:50,notes:''};
   const k=feederCalc(f);
   openDialog(isNew?'Add feeder':'Edit feeder',`${fld('name','Feeder name',f.name,'text','required')}
    ${sel('standId','Assigned stand',[['','Unassigned'],...c.stands.map(s=>[s.id,s.name])],f.standId||'')}
@@ -2380,8 +2402,7 @@ const A={
   drawAll:()=>{UI.drawAll=true;render()},
   drawReset:()=>{UI.draw=null;render()},
   editStand:el=>standDialog(camp(),el.dataset.id?standById(camp(),el.dataset.id):null),
-  delStand:el=>{const c=camp(),s=standById(c,el.dataset.id);dlg.close();confirmDialog(`Delete ${s.name}?`,'Its feeder, camera and plot are unassigned. Journal history stays. This can\'t be undone.','Delete stand',()=>{
-    c.stands=c.stands.filter(x=>x.id!==s.id);[c.feeders,c.cameras,c.plots].forEach(a=>a.forEach(x=>{if(x.standId===s.id)x.standId=null}));c.shortlist=c.shortlist.filter(x=>x!==s.id);if(location.hash.startsWith('#stand-'))location.hash='stands';toast('Stand deleted')})},
+  delStand:el=>{const c=camp(),s=standById(c,el.dataset.id);dlg.close();setTimeout(()=>delStandDialog(c,s),120)},
   editFeeder:el=>{const c=camp();feederDialog(c,el.dataset.id?c.feeders.find(f=>f.id===el.dataset.id):null,el.dataset.stand)},
   refill:el=>{const c=camp(),f=c.feeders.find(x=>x.id===el.dataset.id),k=feederCalc(f);
     openDialog('Record refill',`${fld('added','Pounds added',Math.round(k.toFill),'number','min="0" step="any" required')}<p class="hint">Estimated ${Math.round(k.rem)} lb in it now · ${k.bags} bag${k.bags===1?'':'s'} of ${f.bagLb} lb fills it.</p>`,
@@ -2433,7 +2454,8 @@ document.addEventListener('change',e=>{const el=e.target;
   else if(el.dataset.act==='wxIn'){UI.wx[el.dataset.k]=el.value;render();const n=document.getElementById(el.id);n&&n.focus()}});
 document.addEventListener('toggle',e=>{if(e.target.id==='alertbox')UI.alertsOpen=e.target.open},true);
 document.addEventListener('ta-change',e=>{const box=e.target;if(!box.closest||!box.closest('.lmfind'))return;const id=box.querySelector('input[type=hidden]').value;UI.routeTo=id||null;lmFitRoute(camp())});
-document.addEventListener('focusin',e=>{const el=e.target;if(el.classList&&el.classList.contains('ta-in')){taRender(el.closest('[data-ta]'),el.value===''?'':'');setTimeout(()=>el.select&&el.select(),0)}});
+let _ptrT=0,_ptrEl=null;document.addEventListener('pointerdown',e=>{_ptrT=Date.now();_ptrEl=e.target},true);
+document.addEventListener('focusin',e=>{const el=e.target;if(el.classList&&el.classList.contains('ta-in')&&_ptrEl===el&&Date.now()-_ptrT<1500){taRender(el.closest('[data-ta]'),el.value===''?'':'');setTimeout(()=>el.select&&el.select(),0)}});
 document.addEventListener('focusout',e=>{const el=e.target;if(!el.classList||!el.classList.contains('ta-in'))return;const box=el.closest('[data-ta]');setTimeout(()=>{if(box.contains(document.activeElement))return;box.querySelector('.ta-list').hidden=true;
   const c=camp();const hid=box.querySelector('input[type=hidden]');const st=standById(c,hid.value);if(el.value.trim()===''){hid.value='';box.classList.remove('set')}else if(!st||st.name!==el.value){const m=standSuggest(c,el.value,1)[0];if(m)taPick(box,m.id);else{el.value=st?st.name:'';}}},150)});
 document.addEventListener('mousedown',e=>{if(e.target.closest('.ta-opt'))e.preventDefault()});
