@@ -1331,8 +1331,11 @@ let LEARN={};
 function buildLearn(){LEARN={};const add=(k,l)=>{const m=LEARN[k]||(LEARN[k]={n:0,by:{}});m.n++;m.by[l]=(m.by[l]||0)+1};
   for(const t of Object.values(SHARED.ok?SHARED.tags:{})){if(!t.ai_s||!t.labels||!t.labels.length||t.unsure)continue;const l=t.labels.includes('Buck')||t.labels.includes('Doe')||t.labels.includes('Fawn')?'Deer':t.labels[0];
     add(`${t.cam}|${t.ai_s}|${t.night?1:0}`,l);add(`*|${t.ai_s}|${t.night?1:0}`,l)}}
-function learned(cam,aiS,night){for(const [k,min] of [[`${cam}|${aiS}|${night?1:0}`,5],[`*|${aiS}|${night?1:0}`,10]]){const m=LEARN[k];if(!m||m.n<min)continue;
-  const [top,n]=Object.entries(m.by).sort((a,b)=>b[1]-a[1])[0];if(n/m.n>=.8&&top!==aiS)return {s:top,n,of:m.n,cam:k[0]!=='*'};}return null}
+/* Strong: 5+ answers here (or 10+ camp-wide), 80%+ the same → tagged for you.
+   Weaker: 4+ answers, 60%+ the same → a best guess you never have to check (it's out of "Check these"). */
+function learned(cam,aiS,night){let weak=null;for(const [k,min] of [[`${cam}|${aiS}|${night?1:0}`,5],[`*|${aiS}|${night?1:0}`,10]]){const m=LEARN[k];if(!m||m.n<4)continue;
+  const [top,n]=Object.entries(m.by).sort((a,b)=>b[1]-a[1])[0];if(top===aiS)continue;const sh=n/m.n;
+  if(m.n>=min&&sh>=.8)return {s:top,n,of:m.n,cam:k[0]!=='*'};if(!weak&&sh>=.6)weak={s:top,n,of:m.n,cam:k[0]!=='*',guess:true}}return weak}
 function tagToSpecies(tags){
   const t=(tags||[]).map(x=>String(x).toLowerCase());const has=re=>t.some(x=>re.test(x));
   if(has(/buck/))return ['Buck'];if(has(/\bdoe/))return ['Doe'];if(has(/deer|fawn/))return ['Deer'];
@@ -1430,7 +1433,7 @@ function tacPhotoDialog(c,r){
    ${r.thumb?`<img class="tacbig" src="${esc(r.thumb)}" alt="Trail camera photo">`:'<div class="empty">Photo is older than the kept window — details only.</div>'}
    <p class="sm mut" style="margin-top:8px">${st?esc(st.name)+' · ':''}${r.wx&&r.wx.windDir?`wind ${esc(r.wx.windDir)} ${esc(Math.round(r.wx.wind||0))} mph · ${esc(r.wx.temp??'')}° · `:''}${r.wx&&r.wx.moon?esc(r.wx.moon):''}</p>
    ${r.tagged?`<p class="sm" style="margin-top:6px">${SI.ok} Tagged${r.by?` by ${esc(String(r.by).split('@')[0])}`:''}: <b>${esc(tacLabel(r))}</b></p>`:''}
-   ${!r.tagged&&a?`<div class="aiguess ${r.check?'chk':''}"><b>${r.burst?'Same visit: '+esc(r.burst.s):r.learned?'Your camp says: '+esc(r.learned.s):'AI says: '+esc(aiLine)}</b><span class="sm">${r.burst?`AI wasn't sure, but ${r.burst.n} photo${r.burst.n>1?'s':''} from this camera within 20 minutes ${r.burst.n>1?'are':'is'} ${esc(r.burst.s.toLowerCase())}${r.burst.human?' (tagged by your camp)':''}`:r.learned?`AI wasn't sure; your camp tagged ${r.learned.n} of ${r.learned.of} like this${r.learned.cam?' at this camera':''} as ${esc(r.learned.s)}`:r.check?'Not sure — please check':'Confident ('+Math.round(((d&&d.conf)||a.c)*100)+'%)'}</span>${r.labels.length?`<button type="button" class="btn cu" data-act="tagOk">Looks right</button>`:''}</div>`:''}
+   ${!r.tagged&&a?`<div class="aiguess ${r.check?'chk':''}"><b>${r.burst?'Same visit: '+esc(r.burst.s):r.learned?(r.learned.guess?'Best guess: ':'Your camp says: ')+esc(r.learned.s):'AI says: '+esc(aiLine)}</b><span class="sm">${r.burst?`AI wasn't sure, but ${r.burst.n} photo${r.burst.n>1?'s':''} from this camera within 20 minutes ${r.burst.n>1?'are':'is'} ${esc(r.burst.s.toLowerCase())}${r.burst.human?' (tagged by your camp)':''}`:r.learned?`AI wasn't sure; your camp tagged ${r.learned.n} of ${r.learned.of} like this${r.learned.cam?' at this camera':''} as ${esc(r.learned.s)}`:r.check?'Not sure — please check':'Confident ('+Math.round(((d&&d.conf)||a.c)*100)+'%)'}</span>${r.labels.length?`<button type="button" class="btn cu" data-act="tagOk">Looks right</button>`:''}</div>`:''}
    <label>What's in it? <span class="mut sm">(pick all that apply)</span></label>
    <div class="chips tagchips">${TAG_CHOICES.map(k=>`<button type="button" class="btn ${T.labels.includes(k)?'on':''}" data-act="tagT" data-t="${k}" aria-pressed="${T.labels.includes(k)}">${k==='Nothing'?'Empty':k}</button>`).join('')}
     <button type="button" class="btn ${T.unsure?'on':''}" data-act="tagT" data-t="unsure" aria-pressed="${T.unsure}">Not sure</button></div>
@@ -1446,14 +1449,14 @@ function tacNextAfter(c,r){const f=UI.tacF||'all';const list=c.records.filter(x=
 async function tacSaveAndNext(c,r,D){const next=tacNextAfter(c,r);dlg.close();await saveTag(r.revealPhoto,D);toast('Tagged: '+(D.unsure&&!D.labels.length?'Not sure':D.labels.join(' + ')||'cleared'));render();
   if(next){const nr=c.records.find(x=>x.id===next.id);if(nr)setTimeout(()=>tacPhotoDialog(c,nr),200)}}
 /* Photo gallery with AI tag filters */
-const TAC_FILTERS=[['all','All'],['Deer','Deer'],['Buck','Bucks'],['Doe','Does'],['Hog','Hogs'],['Turkey','Turkey'],['People','People'],['other','Other'],['check','Check these'],['Untagged','Untagged'],['Nothing','Empty']];
-function tacMatch(r,f){const L=r.labels||[];if(f==='all')return r.species!=='Nothing';if(f==='Buck')return L.includes('Buck');if(f==='check')return r.check;if(f==='Deer')return r.species==='Deer';if(f==='other')return !['Deer','Hog','Turkey','People','Nothing','Untagged','Unsure'].includes(r.species)||L.length>1&&!L.every(x=>['Deer','Buck','Doe','Fawn'].includes(x));if(f==='Untagged')return r.species==='Untagged';return L.includes(f)||r.species===f}
+const TAC_FILTERS=[['all','All'],['Deer','Deer'],['Buck','Bucks'],['Doe','Does'],['Hog','Hogs'],['Turkey','Turkey'],['People','People'],['other','Other'],['check','Check these'],['guess','Best guesses'],['Untagged','Untagged'],['Nothing','Empty']];
+function tacMatch(r,f){const L=r.labels||[];if(f==='all')return r.species!=='Nothing';if(f==='guess')return !!(r.learned&&r.learned.guess&&!r.tagged);if(f==='Buck')return L.includes('Buck');if(f==='check')return r.check&&r.t>now()-14*DAY;if(f==='Deer')return r.species==='Deer';if(f==='other')return !['Deer','Hog','Turkey','People','Nothing','Untagged','Unsure'].includes(r.species)||L.length>1&&!L.every(x=>['Deer','Buck','Doe','Fawn'].includes(x));if(f==='Untagged')return r.species==='Untagged';return L.includes(f)||r.species===f}
 function tacGallery(c){
   if(STORE.tacCamp!==c.id||!TACSYNC)return '';
   const all=c.records.filter(r=>r.src==='tactacam'&&r.thumb);const f=UI.tacF||'all';
   const cnt=k=>all.filter(r=>tacMatch(r,k)).length;
   const list=all.filter(r=>tacMatch(r,f));const shown=list.slice(0,UI.tacN||24);
-  const tile=r=>`<button class="ph tacph" data-act="tacPhoto" data-id="${esc(r.id)}"><img src="${esc(r.thumb)}" alt="${esc(tacLabel(r))}" loading="lazy">${r.tagged?`<span class="aib ok">✓</span>`:r.ai?`<span class="aib ${r.check?'chk':''}">${r.check?'Check':r.burst?'Visit':r.learned?'Camp':'AI'}</span>`:''}<span class="cnt">${esc(tacLabel(r))} · ${esc(fDay(r.t,c.tz))}</span></button>`;
+  const tile=r=>`<button class="ph tacph" data-act="tacPhoto" data-id="${esc(r.id)}"><img src="${esc(r.thumb)}" alt="${esc(tacLabel(r))}" loading="lazy">${r.tagged?`<span class="aib ok">✓</span>`:r.ai?`<span class="aib ${r.check?'chk':''}">${r.check?'Check':r.burst?'Visit':r.learned?(r.learned.guess?'Guess':'Camp'):'AI'}</span>`:''}<span class="cnt">${esc(tacLabel(r))} · ${esc(fDay(r.t,c.tz))}</span></button>`;
   const stats=TACAI?`<p class="sm mut" style="margin-top:4px">${Object.keys(TACAI.photos).length.toLocaleString()} of ${all.length.toLocaleString()} photos tagged by AI${Object.keys(TACAI.photos).length<all.length?' — the rest are tagged over the next few runs':''}. Tap any photo to fix a tag.</p>`:'<p class="sm mut" style="margin-top:4px">AI tagging hasn\u2019t run yet. It runs twice a day.</p>';
   return `<section class="sec"><div class="sech"><h2>Camera photos</h2></div>${stats}
    <div class="chips tacchips" role="group" aria-label="Show">${TAC_FILTERS.map(([k,l])=>{const n=cnt(k);return n||k==='all'||k===f?`<button type="button" class="btn ${f===k?'on':''}" data-act="tacF" data-k="${k}" aria-pressed="${f===k}">${l} <small>${n.toLocaleString()}</small></button>`:''}).join('')}</div>
