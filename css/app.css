@@ -844,3 +844,11 @@ details.alerts .alert{background:var(--surf);animation:none}
 .hero .agree.ok{color:#8FD3B0;background:rgba(143,211,176,.15)}
 .agree.no{background:var(--warnbg);color:var(--warn)}
 .bars .tr i.best{background:var(--cu)}
+.wsrc summary{font-weight:700}
+.wobs{display:flex;gap:10px;align-items:center;margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--okbg)}
+.wlist{display:grid;gap:4px;margin-top:6px}
+.wrow{display:grid;grid-template-columns:24px 1fr auto auto;grid-template-rows:auto auto;gap:0 8px;align-items:center;padding:6px 8px;border-radius:10px;background:var(--surf2)}
+.wrow svg{grid-row:1/3}.wrow span{font-weight:700}.wrow small{font-weight:700;color:var(--ok)}
+.wrow i{grid-column:2/5;font-style:normal;font-size:12px;color:var(--ink2)}
+.wrow.off{background:var(--warnbg)}.wrow.off small{color:var(--warn)}
+.wrow.cons{background:var(--ink);color:var(--bg)}.wrow.cons i,.wrow.cons small{color:var(--bg);opacity:.8}

@@ -230,7 +230,7 @@ function vPick(){
       <div class="f2"><div><label for="msd">Shifts to (optional)</label><select id="msd" data-act="wxIn" data-k="shiftDir"><option value="">No shift</option>${DIRS.map(d=>`<option ${d===UI.wx.shiftDir?'selected':''}>${d}</option>`).join('')}</select></div>
       <div><label for="msa">At</label><input id="msa" type="time" value="${esc(UI.wx.shiftAt)}" data-act="wxIn" data-k="shiftAt"></div></div>`:''}
     <div class="row" style="margin-top:14px">${R.wind?`<b>${R.wind.dir} ${R.wind.spd} mph</b><span class="mut">gusts ${R.wind.gust}${R.wind.shift?` · shifts ${R.wind.shift.from}→${R.wind.shift.to}`:''}</span>`:`<b>${wxFor(c).mode==='manual'?'No wind entered':'No forecast yet'}</b>`}${wxChip(c)}</div>
-    <p class="sm mut" style="margin-top:6px">Window ${fTime(R.w.start,c.tz)}–${fTime(R.w.end,c.tz)}. Wind is the direction it blows from.</p>${agreeLine(c,R.hrs)}
+    <p class="sm mut" style="margin-top:6px">Window ${fTime(R.w.start,c.tz)}–${fTime(R.w.end,c.tz)}. Wind is the direction it blows from.</p>${agreeLine(c,R.hrs)}${sourcesPanel(c,R.hrs)}
   </section>
   <details class="more card" style="margin-top:12px"><summary>How the fit score works</summary><div class="sm">
     <p>The fit score (0–100) ranks stands for this hunt. <b>It is not a probability of seeing deer.</b></p>
@@ -1667,19 +1667,39 @@ async function nwsHours(lat,lon){
   const j=await tfetch(url);const ps=(j.properties&&j.properties.periods)||[];
   const hours=ps.map(p=>{const sp=String(p.windSpeed||'').match(/\d+/g)||[0];const s=Math.round(sp.map(Number).reduce((a,b)=>a+b,0)/sp.length);
     return {t:Date.parse(p.startTime),dir:CARD16[p.windDirection]??0,spd:s,gust:Math.max(...sp.map(Number)),tempF:p.temperature,pop:p.probabilityOfPrecipitation?.value??0,sky:p.shortForecast,presHpa:null,src:'nws'}}).filter(h=>!isNaN(h.t));
-  return {hours,updated:Date.parse(j.properties.updateTime||j.properties.generatedAt)||Date.now(),office:pt.properties.gridId};
+  return {hours,updated:Date.parse(j.properties.updateTime||j.properties.generatedAt)||Date.now(),office:pt.properties.gridId,stations:pt.properties.observationStations};
 }
 /* Open-Meteo (blends NOAA models for the US) — backup, and the source of gusts + pressure. */
 async function omHours(lat,lon){
   const j=await tfetch(`https://api.open-meteo.com/v1/forecast?latitude=${(+lat).toFixed(4)}&longitude=${(+lon).toFixed(4)}&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m,temperature_2m,precipitation_probability,surface_pressure&wind_speed_unit=mph&temperature_unit=fahrenheit&timezone=GMT&forecast_days=7`);
   const h=j.hourly||{};return (h.time||[]).map((t,i)=>({t:Date.parse(t+':00Z'),dir:Math.round(h.wind_direction_10m[i]??0),spd:Math.round(h.wind_speed_10m[i]??0),gust:Math.round(h.wind_gusts_10m[i]??0),tempF:Math.round(h.temperature_2m[i]??0),pop:h.precipitation_probability?.[i]??null,presHpa:h.surface_pressure?.[i]??null,src:'om'})).filter(x=>!isNaN(x.t));
 }
+/* Every independent weather model we can reach for free, one request (Open-Meteo serves them side by side). */
+const WMODELS=[['ncep_hrrr_conus','HRRR','NOAA, updated every hour — best for the next 18 h'],['ncep_nbm_conus','NBM','NOAA National Blend of Models'],['gfs_global','GFS','NOAA global model'],
+  ['ecmwf_ifs025','ECMWF','European Centre'],['icon_seamless','ICON','German Weather Service'],['gem_seamless','GEM','Environment Canada'],['ukmo_seamless','UKMO','UK Met Office'],['jma_seamless','JMA','Japan Meteorological Agency'],['meteofrance_seamless','Météo-France','Météo-France']];
+async function modelHours(lat,lon){
+  const j=await tfetch(`https://api.open-meteo.com/v1/forecast?latitude=${(+lat).toFixed(4)}&longitude=${(+lon).toFixed(4)}&hourly=wind_direction_10m,wind_speed_10m,wind_gusts_10m&wind_speed_unit=mph&timezone=GMT&forecast_days=3&models=${WMODELS.map(m=>m[0]).join(',')}`,12000);
+  const h=j.hourly||{};const T=(h.time||[]).map(t=>Date.parse(t+':00Z'));const out={};
+  for(const [id] of WMODELS){const d=h['wind_direction_10m_'+id],sp=h['wind_speed_10m_'+id],g=h['wind_gusts_10m_'+id];if(!d)continue;
+    const rows=T.map((t,i)=>d[i]==null||sp[i]==null?null:[t,Math.round(d[i]),Math.round(sp[i]),g&&g[i]!=null?Math.round(g[i]):null]).filter(Boolean);if(rows.length)out[id]=rows}
+  return out}
+/* What the nearest airport weather station is measuring right now. */
+async function stationNow(url){if(!url)return null;const L=await tfetch(url+'?limit=3');const f=(L.features||[])[0];if(!f)return null;const id=f.properties.stationIdentifier;
+  const o=(await tfetch(`https://api.weather.gov/stations/${id}/observations/latest`)).properties;const k=v=>v&&v.value!=null?Math.round(v.value*0.621371):null;
+  return {id,name:f.properties.name,t:Date.parse(o.timestamp),dir:o.windDirection&&o.windDirection.value,spd:k(o.windSpeed),gust:k(o.windGust)}}
+/* Consensus per hour: vector-average direction and median speed across every source that has that hour. */
+function consensusHours(hours,models){const M=Object.entries(models||{}).map(([id,rows])=>[id,new Map(rows.map(r=>[r[0],r]))]);if(!M.length)return hours;
+  const med=a=>{a=a.filter(x=>x!=null&&!isNaN(x)).sort((x,y)=>x-y);const n=a.length;if(!n)return null;return n%2?a[(n-1)/2]:(a[n/2-1]+a[n/2])/2};
+  return hours.map(h=>{const pts=[[h.dir,h.spd,h.gust]];for(const [,m] of M){const r=m.get(h.t);if(r)pts.push([r[1],r[2],r[3]])}if(pts.length<3)return h;
+    let x=0,y=0;for(const [d,sp] of pts){const w=Math.max(1,sp);x+=Math.sin(d*Math.PI/180)*w;y+=Math.cos(d*Math.PI/180)*w}const dir=Math.round((Math.atan2(x,y)*180/Math.PI+360)%360);
+    const dev=pts.map(p=>Math.abs(((p[0]-dir)%360+540)%360-180));const agree=dev.filter(d=>d<=35).length;
+    return {...h,nwsDir:h.dir,nwsSpd:h.spd,dir,spd:Math.round(med(pts.map(p=>p[1]))),gust:Math.max(h.gust||0,Math.round(med(pts.map(p=>p[2]))||0)),srcN:pts.length,agreeN:agree}})}
 async function loadForecast(c,force){
   if(!c||c.demo||_fcBusy||c.lat==null)return;
   if(!force&&c.fc&&Date.now()-c.fc.at<30*MIN&&Math.abs((c.fc.lat||0)-c.lat)<.01)return;
   if(!force&&c.fcErr&&Date.now()-c.fcErr.at<2*MIN)return;
   _fcBusy=true;UI.fcBusy=true;
-  const [n,o]=await Promise.allSettled([nwsHours(c.lat,c.lon),omHours(c.lat,c.lon)]);
+  const [n,o,mm]=await Promise.allSettled([nwsHours(c.lat,c.lon),omHours(c.lat,c.lon),modelHours(c.lat,c.lon)]);const models=mm.status==='fulfilled'?mm.value:{};
   try{
     let hours=[],src='',updated=Date.now(),office='';
     const om=o.status==='fulfilled'?o.value:[];
@@ -1689,23 +1709,36 @@ async function loadForecast(c,force){
       src='nws';updated=n.value.updated;office=n.value.office;
     }else if(om.length){hours=om;src='om'}
     if(!hours.length)throw Error((n.reason&&n.reason.message)||(o.reason&&o.reason.message)||'no data');
-    const T0=Date.now();c.fc={at:T0,updated,hours,lat:c.lat,office,src,om:src==='nws'?om.filter(x=>x.t>=T0-HOUR&&x.t<=T0+60*HOUR).map(x=>[x.t,x.dir,x.spd,x.gust]):null};c.fcErr=null;
+    const T0=Date.now();const keep=rows=>rows.filter(x=>x[0]>=T0-2*HOUR&&x[0]<=T0+60*HOUR);const mods={};for(const k in models)mods[k]=keep(models[k]);
+    if(src==='nws')mods.om_best=keep(om.map(x=>[x.t,x.dir,x.spd,x.gust]));
+    const raw=hours;hours=consensusHours(hours,mods);
+    let obs=c.fc&&c.fc.obs||null;try{if(n.status==='fulfilled')obs=await stationNow(n.value.stations)||obs}catch(e){}
+    c.fc={at:T0,updated,hours,lat:c.lat,office,src,models:mods,obs,primary:src};c.fcErr=null;
   }catch(e){c.fcErr={at:Date.now(),msg:String(e.message||e)}}
   finally{_fcBusy=false;UI.fcBusy=false;save();render()}
 }
-/* Second opinion: compare the Weather Service with Open-Meteo over the hunt window. */
-function wxAgree(c,hrs){if(!c.fc||!c.fc.om||!hrs||!hrs.length)return null;const M=new Map(c.fc.om.map(x=>[x[0],x]));let n=0,dd=0,sd=0,a=[0,0],b=[0,0];
-  for(const h of hrs){const o=M.get(h.t);if(!o)continue;n++;let d=Math.abs(((h.dir-o[1])%360+540)%360-180);dd+=d;sd+=Math.abs(h.spd-o[2]);
-    a[0]+=Math.sin(h.dir*Math.PI/180);a[1]+=Math.cos(h.dir*Math.PI/180);b[0]+=Math.sin(o[1]*Math.PI/180);b[1]+=Math.cos(o[1]*Math.PI/180)}
-  if(!n)return null;const ang=v=>(Math.atan2(v[0],v[1])*180/Math.PI+360)%360;const nd=Math.round(dd/n),ns=Math.round(sd/n);
-  return {ok:nd<=35&&ns<=6,nd,ns,nws:cardinal(ang(a)),om:cardinal(ang(b)),omSpd:Math.round(hrs.reduce((t,h)=>{const o=M.get(h.t);return t+(o?o[2]:0)},0)/n)}}
-function agreeLine(c,hrs){const g=wxAgree(c,hrs);if(!g)return '';return g.ok?`<span class="agree ok">✓ Weather Service and Open-Meteo agree</span>`:`<span class="agree no">⚠ Forecasts differ: Weather Service ${g.nws}, Open-Meteo ${g.om} ${g.omSpd} mph — check the sky</span>`}
+/* Every wind source over the hunt window, and how many agree with the consensus. */
+const vmean=pts=>{let x=0,y=0,sp=0;for(const [d,v] of pts){x+=Math.sin(d*Math.PI/180);y+=Math.cos(d*Math.PI/180);sp+=v}return [Math.round((Math.atan2(x,y)*180/Math.PI+360)%360),Math.round(sp/pts.length)]};
+const angDiff=(a,b)=>Math.abs(((a-b)%360+540)%360-180);
+function windSources(c,hrs){if(!c.fc||!hrs||!hrs.length||!hrs[0].srcN)return null;const ts=new Set(hrs.map(h=>h.t));const out=[];
+  const nws=hrs.filter(h=>h.nwsDir!=null).map(h=>[h.nwsDir,h.nwsSpd]);if(nws.length)out.push({id:'nws',name:'Weather Service',who:'NWS forecast for your camp',v:vmean(nws)});
+  const names=Object.fromEntries(WMODELS.map(m=>[m[0],m]));names.om_best=['om_best','Open-Meteo','Best-match blend'];
+  for(const [id,rows] of Object.entries(c.fc.models||{})){const pts=rows.filter(r=>ts.has(r[0])).map(r=>[r[1],r[2]]);if(pts.length)out.push({id,name:(names[id]||[id,id])[1],who:(names[id]||[,,''])[2],v:vmean(pts)})}
+  const cons=vmean(hrs.map(h=>[h.dir,h.spd]));out.forEach(o=>{o.dev=angDiff(o.v[0],cons[0]);o.ok=o.dev<=35});return {cons,list:out,agree:out.filter(o=>o.ok).length}}
+function agreeLine(c,hrs){const W=windSources(c,hrs);if(!W||W.list.length<3)return '';const n=W.list.length;
+  return W.agree>=Math.ceil(n*.75)?`<span class="agree ok">✓ ${W.agree} of ${n} forecasts agree: ${cardinal(W.cons[0])} ${W.cons[1]} mph</span>`:`<span class="agree no">⚠ Forecasts split — only ${W.agree} of ${n} agree on ${cardinal(W.cons[0])}. Check the sky before you walk in.</span>`}
+function sourcesPanel(c,hrs){const W=windSources(c,hrs);const o=c.fc&&c.fc.obs;if(!W&&!o)return '';
+  return `<details class="more wsrc"><summary>Wind sources${W?` · ${W.list.length} forecasts`:''}${o?' + live station':''}</summary>
+   ${o&&o.dir!=null?`<div class="wobs">${windArrow(o.dir,28)}<div><b>Measured now: ${cardinal(o.dir)} ${o.spd??'–'} mph${o.gust?` · gusts ${o.gust}`:''}</b><div class="sm mut">${esc(o.name||o.id)} weather station · ${esc(fAgo(o.t))}</div></div></div>`:''}
+   ${W?`<p class="sm mut" style="margin:8px 0 4px">Average over this hunt (${fTime(hrs[0].t,c.tz)}–${fTime(hrs[hrs.length-1].t+HOUR,c.tz)}). Picks use the consensus: each hour's direction averaged across every source, speed = the middle value.</p>
+   <div class="wlist">${W.list.map(x=>`<div class="wrow ${x.ok?'':'off'}">${windArrow(x.v[0],20)}<b>${esc(x.name)}</b><span>${cardinal(x.v[0])} ${x.v[1]} mph</span><small>${x.ok?'✓':'⚠ '+x.dev+'° off'}</small><i>${esc(x.who)}</i></div>`).join('')}
+    <div class="wrow cons">${windArrow(W.cons[0],20)}<b>Consensus</b><span>${cardinal(W.cons[0])} ${W.cons[1]} mph</span><small>${W.agree}/${W.list.length}</small><i>What BuckBase uses</i></div></div>`:''}</details>`}
 const wxAuto=c=>!c.wxManual;
 const wxFor=c=>!wxAuto(c)?{...UI.wx,mode:'manual'}:c.demo?{mode:'demo'}:c.fc?{mode:'live'}:{mode:'none'};
-const fcName=c=>c.fc&&c.fc.src==='om'?'Open-Meteo':'National Weather Service';
+const fcName=c=>{const n=c.fc&&c.fc.models?Object.keys(c.fc.models).length:0;return (c.fc&&c.fc.src==='om'?'Open-Meteo':'National Weather Service')+(n?` + ${n} weather models`:'')};
 function wxChip(c){const m=wxFor(c).mode;
   if(m==='demo')return prov('fcst');if(m==='manual')return prov('manual');
-  if(m==='live')return prov('comp',`${c.fc.src==='om'?'Open-Meteo':'NWS'} forecast · ${fAgo(c.fc.updated||c.fc.at)}`);
+  if(m==='live')return prov('comp',`${c.fc.models&&Object.values(c.fc.models).some(r=>r.length)?`Consensus of ${Object.values(c.fc.models).filter(r=>r.length).length+(c.fc.src==='nws'?1:0)} forecasts`:(c.fc.src==='om'?'Open-Meteo':'NWS')+' forecast'} · ${fAgo(c.fc.at)}`);
   return UI.fcBusy||!c.fcErr?prov('off','Getting forecast…'):`<button class="chipbtn" data-act="fcRetry">${SI.warn} Forecast unavailable · Retry</button>`}
 /* Wind source control used on Pick and Home: Auto (forecast) or Manual. */
 function wxControl(c){const auto=wxAuto(c);
