@@ -75,7 +75,7 @@ function vHome(){
     <div class="seg" role="group" aria-label="Session" style="margin-top:12px">${opts.map(([y,s])=>`<button data-act="homeSes" data-y="${y}" data-s="${s}" aria-pressed="${y===ymd&&s===ses}">${y===today?'Today':'Tomorrow'} ${s}</button>`).join('')}</div>
     <div class="herogrid"><div>
       ${R.wind?`<div class="row nw" style="gap:14px"><span class="sway" style="color:var(--onslate)">${windArrow(R.wind.deg,54)}</span><div><div class="num n1">${R.wind.dir} ${R.wind.spd}<span style="font-size:.45em;font-weight:700"> mph</span></div>
-        <div class="mut">Gusts to ${R.wind.gust}${R.wind.shift?` · shifts ${R.wind.shift.from} → ${R.wind.shift.to}`:' · steady'}${R.wind.pop!=null?` · rain ${R.wind.pop}%`:''}</div></div></div>
+        <div class="mut">Gusts to ${R.wind.gust}${R.wind.shift?` · shifts ${R.wind.shift.from} → ${R.wind.shift.to}`:' · steady'}${R.wind.pop!=null?` · rain ${R.wind.pop}%`:''}</div>${agreeLine(c,R.hrs)}</div></div>
         <div style="margin-top:14px">${windStrip(R.hrs,c)}</div>`
       :`<p class="num n2">Wind unknown</p><p class="mut" style="margin-top:6px">No forecast is connected for this camp. Enter the expected wind in the stand picker.</p>`}
       <div class="daylight"><div>${ses==='AM'?'First light':'Sunset'}<b>${fTime(ses==='AM'?dl.firstLight:dl.set,c.tz)}</b></div><div>Legal ${ses==='AM'?'start':'end'}*<b>${fTime(ses==='AM'?dl.legalStart:dl.legalEnd,c.tz)}</b></div><div>${ses==='AM'?'Sunrise':'Last light'}<b>${fTime(ses==='AM'?dl.rise:dl.lastLight,c.tz)}</b></div></div>
@@ -129,6 +129,46 @@ function visitsOf(recs,gap=15*MIN){const by={};for(const r of recs)(by[r.cameraI
   for(const list of Object.values(by)){list.sort((a,b)=>a.t-b.t);let v=null;
     for(const r of list){if(!v||r.t-v.t1>gap){v={cameraId:r.cameraId,standId:r.standId,t0:r.t,t1:r.t,n:0,photos:0,recs:[]};out.push(v)}v.t1=r.t;v.photos++;v.n=Math.max(v.n,r.count||1);v.recs.push(r)}}
   return out}
+/* ---- Deer by conditions: wind, temperature, pressure, sky, moon, month ----
+   Visits come from the cameras' own weather at the photo. "How often" comes from Open-Meteo's hourly history
+   for the camp (last 92 days), counted only on days whose photos are tagged — so a wind that blew all week
+   doesn't look better just because it blew more. */
+const WXH=new Map();
+async function loadWxHist(c){if(c.lat==null)return;const h=WXH.get(c.id);if(h&&(h.busy||Date.now()-h.at<6*HOUR))return;WXH.set(c.id,{busy:true,at:Date.now()});
+  try{const j=await tfetch(`https://api.open-meteo.com/v1/forecast?latitude=${(+c.lat).toFixed(4)}&longitude=${(+c.lon).toFixed(4)}&hourly=temperature_2m,surface_pressure,wind_direction_10m,cloud_cover,precipitation&temperature_unit=fahrenheit&past_days=92&forecast_days=1&timezone=GMT`,12000);
+    const H=j.hourly||{};const hours=(H.time||[]).map((t,i)=>({t:Date.parse(t+':00Z'),temp:H.temperature_2m[i],pres:H.surface_pressure[i],dir:H.wind_direction_10m[i],cloud:H.cloud_cover[i],rain:H.precipitation[i]})).filter(x=>x.t<=Date.now()&&x.temp!=null);
+    hours.forEach((x,i)=>{const p=hours[i-3];x.trend=p&&x.pres!=null&&p.pres!=null?(x.pres-p.pres>.7?'R':x.pres-p.pres<-.7?'F':'S'):null});WXH.set(c.id,{at:Date.now(),hours})}
+  catch(e){WXH.set(c.id,{at:Date.now()-5*HOUR,hours:null})}if(location.hash.includes('wildlife')||location.hash.includes('stats'))render()}
+const MOONS=['New','Waxing Crescent','First Quarter','Waxing Gibbous','Full','Waning Gibbous','Last Quarter','Waning Crescent'];
+const moonAt=t=>{const age=(((t/DAY)-(Date.UTC(2000,0,6,18,14)/DAY))%29.530588+29.530588)%29.530588;return MOONS[Math.floor(((age+1.845)%29.530588)/3.691)]};
+const skyOf=x=>{x=String(x||'').toLowerCase();if(!x)return null;if(/rain|shower|thunder|storm|drizzle/.test(x))return 'Rain';if(/partly/.test(x))return 'Partly cloudy';if(/cloud|overcast|fog/.test(x))return 'Cloudy';if(/clear|sunny/.test(x))return 'Clear';return null};
+const COND={
+  wind:{label:'Wind',keys:DIRS,ph:r=>dir8(r.wx),hr:h=>h.dir!=null?DIRS[Math.round(h.dir/45)%8]:null,note:'Wind direction (where it blows from).'},
+  temp:{label:'Temperature',keys:['Under 40°','40s','50s','60s','70s','80°+'],ph:r=>tb(r.wx&&r.wx.temp),hr:h=>tb(h.temp)},
+  pres:{label:'Pressure',keys:['Rising','Steady','Falling'],ph:r=>({R:'Rising',S:'Steady',F:'Falling'})[String(r.wx&&r.wx.pressureTrend||'')[0]]||null,hr:h=>({R:'Rising',S:'Steady',F:'Falling'})[h.trend]||null,note:'Barometer trend over the last few hours.'},
+  sky:{label:'Sky',keys:['Clear','Partly cloudy','Cloudy','Rain'],ph:r=>skyOf(r.wx&&r.wx.sky),hr:h=>h.rain>.1?'Rain':h.cloud<30?'Clear':h.cloud<70?'Partly cloudy':'Cloudy'},
+  moon:{label:'Moon',keys:MOONS,ph:r=>r.wx&&r.wx.moon||moonAt(r.t),hr:h=>moonAt(h.t)},
+  month:{label:'Month',keys:null,ph:null,hr:null}};
+function tb(T){if(T==null||isNaN(T))return null;return T<40?'Under 40°':T<50?'40s':T<60?'50s':T<70?'60s':T<80?'70s':'80°+'}
+function condPanel(c){
+  const k=UI.condK||'wind',sp=UI.condS||'Deer';const C=COND[k];const T=now();
+  const recs=c.records.filter(r=>r.kind==='camera'&&statHit(r,sp));const V=visitsOf(recs);
+  const cov=new Set(c.records.filter(r=>r.kind==='camera'&&r.species!=='Untagged').map(r=>ymdOf(r.t,c.tz)));
+  let rows=[],unit='';
+  if(k==='month'){const by={};for(const v of V){const m=ymdOf(v.t0,c.tz).slice(0,7);by[m]=(by[m]||0)+1}const days={};for(const d of cov){const m=d.slice(0,7);days[m]=(days[m]||0)+1}
+    rows=Object.keys(days).sort().map(m=>({k:new Date(m+'-15T12:00:00').toLocaleString('en-US',{month:'long',year:'numeric'}),n:by[m]||0,exp:days[m],rate:(by[m]||0)/days[m]}));unit='visits per tagged day'}
+  else{const H=WXH.get(c.id);const hrs=H&&H.hours?H.hours.filter(h=>cov.has(ymdOf(h.t,c.tz))):null;
+    const n={},e={};for(const v of V){const b=C.ph(v.recs[0]);if(b)n[b]=(n[b]||0)+1}if(hrs)for(const h of hrs){const b=C.hr(h);if(b)e[b]=(e[b]||0)+1}
+    rows=C.keys.map(key=>({k:key,n:n[key]||0,exp:hrs?(e[key]||0):null,rate:hrs&&e[key]?(n[key]||0)/e[key]*24:null}));unit=hrs?'visits per 24 hours of that weather':'visits (weather history loading…)'}
+  const val=x=>x.rate!=null?x.rate:x.n;const mx=Math.max(.01,...rows.map(val));const best=rows.filter(x=>(x.exp==null||x.exp>=(k==='month'?3:12))&&val(x)>0).sort((a,b)=>val(b)-val(a))[0];
+  const spL=sp==='Deer'?'deer':sp==='Buck'?'bucks':'hogs';
+  return `<section class="sec"><div class="sech"><h2>${sp==='Deer'?'Deer':sp==='Buck'?'Bucks':'Hogs'} by conditions</h2></div>
+   <div class="chips tacchips" role="group" aria-label="Condition">${Object.entries(COND).map(([key,o])=>`<button class="btn ${k===key?'on':''}" data-act="condK" data-k="${key}" aria-pressed="${k===key}">${o.label}</button>`).join('')}</div>
+   <div class="seg" role="group" style="margin-top:8px">${[['Deer','Deer'],['Buck','Bucks'],['Hog','Hogs']].map(([v,l])=>`<button data-act="condS" data-k="${v}" aria-pressed="${sp===v}">${l}</button>`).join('')}</div>
+   ${best?`<p style="margin-top:10px"><b>Busiest${k==='month'?'':' for the time it lasted'}: ${esc(best.k)}${k==='wind'?' wind':''}</b> <span class="sm mut">— all cameras together</span></p>`:''}
+   <div class="bars" style="margin-top:8px">${rows.map(x=>`<div class="bar"><span>${esc(x.k)}</span><div class="tr"><i class="${x.exp!=null&&x.exp<(k==='month'?3:12)?'lo':''} ${best&&x===best?'best':''}" style="width:${100*val(x)/mx}%"></i></div><span class="v">${x.rate!=null?x.rate.toFixed(1):x.n} <span class="mut sm">(${x.n}${x.exp!=null?` in ${x.exp}${k==='month'?' d':' h'}`:''})</span></span></div>`).join('')}</div>
+   <p class="sm mut" style="margin-top:6px">Bar = ${esc(unit)}. (visits in hours) shown small. ${C.note||''} Hatched = under ${k==='month'?'3 days':'12 hours'} of that ${k==='month'?'month':'weather'} so far — weak evidence. A visit is photos from one camera within 15 minutes. Only days with tagged photos count.</p></section>`;
+}
 /* Heat grid: rows = stands (or cameras not tied to a stand), columns = 2-hour blocks, cell = deer visits. */
 function standTimeGrid(c,V,title){
   const rows={};for(const v of V){const st=standById(c,v.standId);const cam=c.cameras.find(k=>k.id===v.cameraId);const key=st?st.id:'c:'+v.cameraId;
@@ -190,7 +230,7 @@ function vPick(){
       <div class="f2"><div><label for="msd">Shifts to (optional)</label><select id="msd" data-act="wxIn" data-k="shiftDir"><option value="">No shift</option>${DIRS.map(d=>`<option ${d===UI.wx.shiftDir?'selected':''}>${d}</option>`).join('')}</select></div>
       <div><label for="msa">At</label><input id="msa" type="time" value="${esc(UI.wx.shiftAt)}" data-act="wxIn" data-k="shiftAt"></div></div>`:''}
     <div class="row" style="margin-top:14px">${R.wind?`<b>${R.wind.dir} ${R.wind.spd} mph</b><span class="mut">gusts ${R.wind.gust}${R.wind.shift?` · shifts ${R.wind.shift.from}→${R.wind.shift.to}`:''}</span>`:`<b>${wxFor(c).mode==='manual'?'No wind entered':'No forecast yet'}</b>`}${wxChip(c)}</div>
-    <p class="sm mut" style="margin-top:6px">Window ${fTime(R.w.start,c.tz)}–${fTime(R.w.end,c.tz)}. Wind is the direction it blows from.</p>
+    <p class="sm mut" style="margin-top:6px">Window ${fTime(R.w.start,c.tz)}–${fTime(R.w.end,c.tz)}. Wind is the direction it blows from.</p>${agreeLine(c,R.hrs)}
   </section>
   <details class="more card" style="margin-top:12px"><summary>How the fit score works</summary><div class="sm">
     <p>The fit score (0–100) ranks stands for this hunt. <b>It is not a probability of seeing deer.</b></p>
@@ -324,8 +364,7 @@ function vWildlife(){
     <section class="sec"><div class="sech"><h2>Deer visits per day, by weekday</h2></div><div class="bars">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=>`<div class="bar"><span>${d}</span><div class="tr"><i style="width:${100*wk[i]/wm}%"></i></div><span class="v">${wkN[i]?wk[i].toFixed(1):'—'}</span></div>`).join('')}</div>
      <p class="sm mut" style="margin-top:6px">Divided by how many of each weekday have tagged photos${covL.length?` (${esc(fDay(Date.parse(covL[0]+'T12:00:00'),c.tz))} – ${esc(fDay(Date.parse(covL[covL.length-1]+'T12:00:00'),c.tz))})`:''}. A weekday with no tagged photos yet shows —.</p></section>
     ${standTimeGrid(c,VV,'Deer at each stand, by time of day · 30 days')}
-    <section class="sec"><div class="sech"><h2>Deer on camera by wind · 30 days</h2></div><div class="bars">${DIRS.map(d=>{const n=cw[d]||0,share=(wxDays[d]||0)/wxTot;return `<div class="bar"><span>${d}</span><div class="tr"><i style="width:${100*n/cwm}%"></i></div><span class="v">${n} <span class="mut sm">${share?'· wind '+Math.round(share*100)+'% of the time':''}</span></span></div>`}).join('')}</div>
-     <p class="sm mut" style="margin-top:6px">Wind is what each camera recorded at the photo (where it blows from). A wind that blew more often will show more deer, so compare each bar with how often that wind blew.</p></section>
+    ${condPanel(c)}
     <section class="sec"><div class="sech"><h2>Deer per sit by wind</h2>${prov('demo','Demo wind history')}</div><div class="bars">${DIRS.map(d=>{const a=byW[d]||[];return `<div class="bar"><span>${d} <span class="mut sm">(${a.length})</span></span><div class="tr"><i class="${a.length<3?'lo':''}" style="width:${a.length?100*avg(a)/Math.max(.1,...DIRS.map(k=>avg(byW[k]||[]))):0}%"></i></div><span class="v">${a.length?avg(a).toFixed(1):'—'}</span></div>`}).join('')}</div></section>`;
   }else{
     const pats=buckPatterns(c);
@@ -1637,7 +1676,7 @@ async function omHours(lat,lon){
 }
 async function loadForecast(c,force){
   if(!c||c.demo||_fcBusy||c.lat==null)return;
-  if(!force&&c.fc&&Date.now()-c.fc.at<45*MIN&&Math.abs((c.fc.lat||0)-c.lat)<.01)return;
+  if(!force&&c.fc&&Date.now()-c.fc.at<30*MIN&&Math.abs((c.fc.lat||0)-c.lat)<.01)return;
   if(!force&&c.fcErr&&Date.now()-c.fcErr.at<2*MIN)return;
   _fcBusy=true;UI.fcBusy=true;
   const [n,o]=await Promise.allSettled([nwsHours(c.lat,c.lon),omHours(c.lat,c.lon)]);
@@ -1650,10 +1689,17 @@ async function loadForecast(c,force){
       src='nws';updated=n.value.updated;office=n.value.office;
     }else if(om.length){hours=om;src='om'}
     if(!hours.length)throw Error((n.reason&&n.reason.message)||(o.reason&&o.reason.message)||'no data');
-    c.fc={at:Date.now(),updated,hours,lat:c.lat,office,src};c.fcErr=null;
+    const T0=Date.now();c.fc={at:T0,updated,hours,lat:c.lat,office,src,om:src==='nws'?om.filter(x=>x.t>=T0-HOUR&&x.t<=T0+60*HOUR).map(x=>[x.t,x.dir,x.spd,x.gust]):null};c.fcErr=null;
   }catch(e){c.fcErr={at:Date.now(),msg:String(e.message||e)}}
   finally{_fcBusy=false;UI.fcBusy=false;save();render()}
 }
+/* Second opinion: compare the Weather Service with Open-Meteo over the hunt window. */
+function wxAgree(c,hrs){if(!c.fc||!c.fc.om||!hrs||!hrs.length)return null;const M=new Map(c.fc.om.map(x=>[x[0],x]));let n=0,dd=0,sd=0,a=[0,0],b=[0,0];
+  for(const h of hrs){const o=M.get(h.t);if(!o)continue;n++;let d=Math.abs(((h.dir-o[1])%360+540)%360-180);dd+=d;sd+=Math.abs(h.spd-o[2]);
+    a[0]+=Math.sin(h.dir*Math.PI/180);a[1]+=Math.cos(h.dir*Math.PI/180);b[0]+=Math.sin(o[1]*Math.PI/180);b[1]+=Math.cos(o[1]*Math.PI/180)}
+  if(!n)return null;const ang=v=>(Math.atan2(v[0],v[1])*180/Math.PI+360)%360;const nd=Math.round(dd/n),ns=Math.round(sd/n);
+  return {ok:nd<=35&&ns<=6,nd,ns,nws:cardinal(ang(a)),om:cardinal(ang(b)),omSpd:Math.round(hrs.reduce((t,h)=>{const o=M.get(h.t);return t+(o?o[2]:0)},0)/n)}}
+function agreeLine(c,hrs){const g=wxAgree(c,hrs);if(!g)return '';return g.ok?`<span class="agree ok">✓ Weather Service and Open-Meteo agree</span>`:`<span class="agree no">⚠ Forecasts differ: Weather Service ${g.nws}, Open-Meteo ${g.om} ${g.omSpd} mph — check the sky</span>`}
 const wxAuto=c=>!c.wxManual;
 const wxFor=c=>!wxAuto(c)?{...UI.wx,mode:'manual'}:c.demo?{mode:'demo'}:c.fc?{mode:'live'}:{mode:'none'};
 const fcName=c=>c.fc&&c.fc.src==='om'?'Open-Meteo':'National Weather Service';
@@ -2209,6 +2255,8 @@ const A={
   tacPhoto:el=>{const c=camp();tacPhotoDialog(c,c.records.find(r=>r.id===el.dataset.id))},
   tacF:el=>{UI.tacF=el.dataset.k;UI.tacN=24;render()},
   tacMore:()=>{UI.tacN=(UI.tacN||24)+48;render()},
+  condK:el=>{UI.condK=el.dataset.k;render()},
+  condS:el=>{UI.condS=el.dataset.k;render()},
   statK:el=>{UI.statK=el.dataset.k;UI.statOpen=null;render()},
   statD:el=>{UI.statD=+el.dataset.d;render()},
   statOpen:el=>{UI.statOpen=UI.statOpen===el.dataset.k?null:el.dataset.k;render()},
@@ -2371,6 +2419,7 @@ function render(){
 }
 function afterRender(){
   hydratePhotos();motionAfterRender();
+  if(STORE.signedIn&&camp()&&(location.hash==='#wildlife'||location.hash==='#stats')&&UI.wl==='historical')loadWxHist(camp());
   const hd=$('.top');if(hd)document.documentElement.style.setProperty('--toph',hd.offsetHeight+'px');
   const tb=$('.tabbar');if(tb){const to=+tb.dataset.to;requestAnimationFrame(()=>requestAnimationFrame(()=>tb.style.setProperty('--i',to)));_tabPrev=to}
   if(STORE.signedIn&&camp())document.documentElement.dataset.tod=todOf(camp());

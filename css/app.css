@@ -839,3 +839,8 @@ details.alerts .alert{background:var(--surf);animation:none}
  .subnav a[aria-current=page]{background:var(--cu);border-color:var(--cu);color:#fff;box-shadow:0 2px 8px color-mix(in srgb,var(--cu) 40%,transparent)}
  .subnav::after{content:"";flex:none;width:6px}
 }
+.agree{display:inline-flex;margin-top:6px;padding:3px 10px;border-radius:99px;font-size:13px;font-weight:700}
+.agree.ok{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+.hero .agree.ok{color:#8FD3B0;background:rgba(143,211,176,.15)}
+.agree.no{background:var(--warnbg);color:var(--warn)}
+.bars .tr i.best{background:var(--cu)}
