@@ -1646,7 +1646,7 @@ const GROUPS=[
   {k:'wildlife',label:'Cameras',ic:I.cam,routes:['cameras','wildlife','journal'],subs:[['cameras','Photos'],['wildlife','Deer activity'],['journal','Sightings log']]},
   
   {k:'camp',label:'Camp',ic:I.users,routes:['calendar','projects','kills','wanted','fame','history','families'],subs:[['calendar','Calendar'],['kills','Kills'],['wanted','Wanted'],['fame','Hall of Fame'],['history','History'],['families','Members']]},
-  {k:'settings',label:'Settings',ic:I.gear,routes:['settings','manage','sources','more','about','help','contact','privacy'],subs:[['settings','Settings'],['help','Help'],['about','About'],['privacy','Privacy'],['contact','Contact']]},
+  {k:'settings',label:'Settings',ic:I.gear,routes:['settings','manage','sources','more','ideas','about','help','contact','privacy'],subs:[['settings','Settings'],['ideas','Ideas'],['help','Help'],['about','About'],['privacy','Privacy'],['contact','Contact']]},
 ];
 const groupOf=r=>GROUPS.find(g=>g.routes.includes(r))||GROUPS[0];
 let _tabPrev=-1,_grpPrev='';
@@ -2058,6 +2058,24 @@ function delCampDialog(c){
    }});
 }
 function infoPage(route,title,body){return shell(route,`${head(title,'')}<article class="prose card">${body}</article>`)}
+/* Ideas list: planned ones (same list as IDEAS.md in the repo) + your own notes, saved on this phone. */
+const IDEAS=[
+ ['Shared photo uploads','Kill, Wanted-poster and stand photos stored in Cloudflare file storage (free to 10 GB), shrunk and GPS-stripped, so every phone sees them. Today they stay on the phone that took them.'],
+ ['Share all camp data between phones','Stands, camera-to-stand matches, calendar, kills, Wanted board and settings in the shared database, like photo tags already are.'],
+ ['Buck/doe model trained on our cameras','Once there are a few hundred Buck and Doe tags each. Runs free on GitHub like the current tagging.'],
+ ['Tag at full resolution','Run the wildlife AI on the full-size photo during each sync instead of the small copy, for fewer "not sure" calls.'],
+ ['Keep the site fast as photos pile up','Split older months of photo details into separate files (about 5 MB a month at 24 cameras).'],
+ ['Older Tactacam photos','Pull in photos from before Nov 19, 2026.'],
+ ['Morning-of alerts on your phone','For example: "Wind now shifts SW at 7:40 — your stand grades D on SW."'],
+ ['Season and year-over-year charts','Rut timing, this month vs. last year — once a season of data exists.'],
+ ['Contact page email','Set the address Contact messages go to.']];
+function vIdeas(){const mine=STORE.ideas||[];
+  return shell('ideas',`${head('Ideas','Things we might add, depending on how BuckBase gets used.')}
+   <section class="sec"><div class="sech"><h2>Your ideas · ${mine.length}</h2></div>
+    <form id="ideaform" class="row nw" style="gap:8px"><input id="ideain" placeholder="Write an idea…" maxlength="200" style="flex:1"><button class="btn cu" type="submit">${I.plus}Add</button></form>
+    <div class="list" style="margin-top:10px">${mine.map((x,i)=>`<div class="li"><div class="grow"><b>${esc(x.t)}</b><div class="sm mut">${esc(fDay(x.at,camp().tz))}</div></div><button class="btn ghost" data-act="ideaDel" data-i="${i}" aria-label="Remove">${I.close}</button></div>`).join('')||'<div class="empty">Nothing yet. Jot ideas here as they come up.</div>'}</div>
+    <p class="hint">Saved on this phone.</p></section>
+   <section class="sec"><div class="sech"><h2>On the list · ${IDEAS.length}</h2></div><div class="list">${IDEAS.map(([t,d],i)=>`<div class="li"><span class="rank">${i+1}</span><div class="grow"><b>${esc(t)}</b><div class="sm mut">${esc(d)}</div></div></div>`).join('')}</div></section>`)}
 function vAbout(){return infoPage('about','About BuckBase',`
   <p><b>BuckBase</b> is a hunting camp's notebook: where the stands are, which ones suit today's wind, what the cameras saw, who killed what, and what needs doing before opening day.</p>
   <h3>What it does</h3><ul><li>Ranks your stands for a hunt from their wind grades, overall grade, recent activity and rest.</li><li>Keeps the property map, feeders, calendar, kills, Wanted board and Hall of Fame in one place.</li><li>Pulls the wind forecast automatically for your camp's location.</li></ul>
@@ -2312,6 +2330,7 @@ const A={
   editStandGo:(el,e)=>{e.preventDefault();location.hash='stand-'+el.dataset.id;setTimeout(()=>standDialog(camp(),standById(camp(),el.dataset.id)),250)},
   tacImport:()=>{if(!camp().cameras.length)return cameraDialog(camp());tacDialog(camp())},
   tacAll:el=>{TAC.items.forEach(it=>it.species=el.dataset.t);dlg.close();tacTag(camp())},
+  ideaDel:el=>{STORE.ideas.splice(+el.dataset.i,1);save();render()},
   camMatch:()=>camMatchDialog(camp()),
   mlRoute:el=>{UI.routeTo=el.dataset.id;document.querySelectorAll('.maplibregl-popup').forEach(p=>p.remove());const box=$('.lmfind [data-ta]');if(box){const st=standById(camp(),UI.routeTo);box.querySelector('.ta-in').value=st?st.name:'';box.querySelector('input[type=hidden]').value=UI.routeTo}lmFitRoute(camp())},
   mlRouteClear:()=>{UI.routeTo=null;const box=$('.lmfind [data-ta]');if(box){box.querySelector('.ta-in').value='';box.querySelector('input[type=hidden]').value='';box.classList.remove('set')}lmFitRoute(camp())},
@@ -2432,7 +2451,8 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if
   if(el.tagName==='INPUT'||el.tagName==='A'){a(el,e);return} // checkboxes and links keep their default behaviour
   e.preventDefault();a(el,e)});
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('svg [data-act]')){e.preventDefault();A[e.target.dataset.act](e.target,e)}});
-document.addEventListener('submit',e=>{if(e.target.id==='contactform'){e.preventDefault();const f=new FormData(e.target);const msg=String(f.get('msg')||'').trim();if(!msg){toast('Write a message first');return}
+document.addEventListener('submit',e=>{if(e.target.id==='ideaform'){e.preventDefault();const v=$('#ideain').value.trim();if(v){STORE.ideas=[{t:v,at:now()},...(STORE.ideas||[])];save();render();toast('Idea saved')}return}
+  if(e.target.id==='contactform'){e.preventDefault();const f=new FormData(e.target);const msg=String(f.get('msg')||'').trim();if(!msg){toast('Write a message first');return}
     const body=`${msg}${f.get('diag')?`\n\n— BuckBase ${APP_VERSION} · ${navigator.userAgent}`:''}`;const subj=`BuckBase: ${f.get('topic')}`;
     if(SITE.contact){location.href=`mailto:${SITE.contact}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(body)}`}else{navigator.clipboard.writeText(subj+'\n\n'+body).then(()=>toast('Message copied — paste it into a text or email'),()=>toast('Copy was blocked by the browser'))}return}
   if(e.target.id!=='joinform')return;e.preventDefault();const f=findInvite(location.hash.slice(6));const n=$('#jn').value.trim();if(!f||!n)return;
@@ -2470,7 +2490,7 @@ document.addEventListener('input',e=>{const el=e.target;const q=(el.value||'').t
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='hq'){const a=[...document.querySelectorAll('#hqlist a')].find(x=>!x.hidden);if(a)location.hash=a.getAttribute('href').slice(1)}});
 
 /* ============ ROUTER ============ */
-const VIEWS={stats:vStats,about:vAbout,help:vHelp,privacy:vPrivacy,contact:vContact,setup:vSetup,settings:vSettings,fame:vFame,families:vFamilies,wanted:vWanted,history:vHistory,calendar:()=>UI.calView==='season'?vCalendar():vCalMonth(),projects:vProjects,kills:vKills,draw:vDraw,home:vHome,pick:vPick,plans:vPlans,wildlife:vWildlife,stands:vStands,map:vMap,creek:()=>{location.replace('#map');return vMap()},cameras:vCameras,journal:vJournal,manage:vSettings,feeders:vFeeders,sources:vSources,more:vSettings};
+const VIEWS={ideas:vIdeas,stats:vStats,about:vAbout,help:vHelp,privacy:vPrivacy,contact:vContact,setup:vSetup,settings:vSettings,fame:vFame,families:vFamilies,wanted:vWanted,history:vHistory,calendar:()=>UI.calView==='season'?vCalendar():vCalMonth(),projects:vProjects,kills:vKills,draw:vDraw,home:vHome,pick:vPick,plans:vPlans,wildlife:vWildlife,stands:vStands,map:vMap,creek:()=>{location.replace('#map');return vMap()},cameras:vCameras,journal:vJournal,manage:vSettings,feeders:vFeeders,sources:vSources,more:vSettings};
 let lastRoute='';
 function render(){
   const h=location.hash.slice(1)||'';const app=$('#app');
