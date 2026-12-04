@@ -65,9 +65,9 @@ function vHome(){
   const alerts=homeAlerts(c,R,upcoming);
   return shell('home',`
   ${homeSetup(c)}
-  ${alerts.length?(()=>{const icon=ic=>({rain:'🌧',wind:'💨',cam:'📷',bat:'🔋',sd:'💾',plan:'📋'}[ic]||'⚠');const bad=alerts.some(x=>x[0]==='bad');
-    return `<details class="alerts ${bad?'a-bad':'a-warn'}" ${UI.alertsOpen?'open':''} id="alertbox"><summary><span class="aic">${icon(alerts[0][3])}</span><span class="grow"><b>${esc(alerts[0][1])}</b>${alerts.length>1?`<small>+ ${alerts.length-1} more alert${alerts.length>2?'s':''}</small>`:''}</span><span class="acount">${alerts.length}</span><span class="chev">${I.chev}</span></summary>
-     <div class="alist">${alerts.map(([k,t,h,ic])=>`<${h?`a href="#${h}"`:'div'} class="alert a-${k}"><span class="aic">${icon(ic)}</span><span class="grow">${esc(t)}</span>${h?`<span class="chev">${I.chev}</span>`:''}</${h?'a':'div'}>`).join('')}</div></details>`})():''}
+  ${alerts.length||camUpd(c)?(()=>{const icon=ic=>({rain:'🌧',wind:'💨',cam:'📷',bat:'🔋',sd:'💾',plan:'📋'}[ic]||'⚠');const bad=alerts.some(x=>x[0]==='bad');const cu=camUpd(c);if(!alerts.length)return `<div class="alerts allclear">✓ All clear${cu?` · ${esc(cu.short)}`:''}</div>`;
+    return `<details class="alerts ${bad?'a-bad':'a-warn'}" ${UI.alertsOpen?'open':''} id="alertbox"><summary><span class="aic">${icon(alerts[0][3])}</span><span class="grow"><b>${esc(alerts[0][1])}</b><small>${alerts.length>1?`+ ${alerts.length-1} more alert${alerts.length>2?'s':''}`:''}${cu?`${alerts.length>1?' · ':''}${esc(cu.short)}`:''}</small></span><span class="acount">${alerts.length}</span><span class="chev">${I.chev}</span></summary>
+     <div class="alist">${alerts.map(([k,t,h,ic])=>`<${h?`a href="#${h}"`:'div'} class="alert a-${k}"><span class="aic">${icon(ic)}</span><span class="grow">${esc(t)}</span>${h?`<span class="chev">${I.chev}</span>`:''}</${h?'a':'div'}>`).join('')}${cu?`<a href="#cameras" class="alert a-unk"><span class="aic">🕒</span><span class="grow">${esc(cu.long)}</span><span class="chev">${I.chev}</span></a>`:''}</div></details>`})():''}
   ${pending.filter(()=>false).map(p=>`<div class="card pulse" style="margin-bottom:16px;border:2px solid var(--cu)"><div class="row sp nw"><div><h2>How was your hunt?</h2><p class="mut">${esc(sesLabel(c,p.ymd,p.session))} · ${p.standIds.map(id=>esc(standById(c,id)?.name||'Removed stand')).join(', ')}</p></div></div>
    <div class="row" style="margin-top:12px"><button class="btn cu grow" data-act="checkin" data-id="${p.id}">Log it — 20 seconds</button><button class="btn" data-act="skipCheckin" data-id="${p.id}">Later</button></div></div>`).join('')}
   <section class="hero" aria-labelledby="hh">${R.wind?`<canvas class="wind" data-deg="${Math.round(R.wind.deg)}" data-mph="${R.wind.spd}" aria-hidden="true"></canvas>`:''}
@@ -75,7 +75,7 @@ function vHome(){
     <div class="seg" role="group" aria-label="Session" style="margin-top:12px">${opts.map(([y,s])=>`<button data-act="homeSes" data-y="${y}" data-s="${s}" aria-pressed="${y===ymd&&s===ses}">${y===today?'Today':'Tomorrow'} ${s}</button>`).join('')}</div>
     <div class="herogrid"><div>
       ${R.wind?`<div class="row nw" style="gap:14px"><span class="sway" style="color:var(--onslate)">${windArrow(R.wind.deg,54)}</span><div><div class="num n1">${R.wind.dir} ${R.wind.spd}<span style="font-size:.45em;font-weight:700"> mph</span></div>
-        <div class="mut">Gusts to ${R.wind.gust}${R.wind.shift?` · shifts ${R.wind.shift.from} → ${R.wind.shift.to}`:' · steady'}${R.wind.pop!=null?` · rain ${R.wind.pop}%`:''}</div>${agreeLine(c,R.hrs)}</div></div>
+        <div class="mut">Gusts to ${R.wind.gust}${R.wind.shift?` · shifts ${R.wind.shift.from} → ${R.wind.shift.to}`:' · steady'}${R.wind.pop!=null?` · rain ${R.wind.pop}%`:''}</div>${agreeLine(c,R.hrs)}</div></div>${shiftBanner(c,R)}
         <div style="margin-top:14px">${windStrip(R.hrs,c)}</div>`
       :`<p class="num n2">Wind unknown</p><p class="mut" style="margin-top:6px">No forecast is connected for this camp. Enter the expected wind in the stand picker.</p>`}
       <div class="daylight"><div>${ses==='AM'?'First light':'Sunset'}<b>${fTime(ses==='AM'?dl.firstLight:dl.set,c.tz)}</b></div><div>Legal ${ses==='AM'?'start':'end'}*<b>${fTime(ses==='AM'?dl.legalStart:dl.legalEnd,c.tz)}</b></div><div>${ses==='AM'?'Sunrise':'Last light'}<b>${fTime(ses==='AM'?dl.rise:dl.lastLight,c.tz)}</b></div></div>
@@ -103,13 +103,18 @@ function vHome(){
     <a class="tile" href="#wanted">${I.wanted}Wanted</a><a class="tile" href="#kills">${I.target}Kills</a><a class="tile" href="#fame">${I.trophy}Hall of Fame</a><a class="tile" href="#feeders">${I.feeder}Feeders</a></div>
 </section>`);
 }
+/* When the cameras last reported, in camp time. */
+function camUpd(c){if(!TACSYNC||STORE.tacCamp!==c.id)return null;const T=Date.parse(TACSYNC.updated);const last=Math.max(0,...c.cameras.map(k=>k.lastSync||0));if(!T)return null;
+  const tz=c.tz||'America/Chicago';const tzA=new Intl.DateTimeFormat('en-US',{timeZone:tz,timeZoneName:'short'}).formatToParts(new Date(T)).find(p=>p.type==='timeZoneName')?.value||'';
+  const t=x=>`${fDay(x,tz)===fDay(now(),tz)?'':fDay(x,tz)+' '}${fTime(x,tz)} ${tzA}`.trim();const m=new Date(now()).getUTCHours()*60+new Date(now()).getUTCMinutes();const next=m>=110&&m<770?'about 6:50 AM':'about 7:50 PM';
+  return {short:`Cameras updated ${t(T)}`,long:`Camera photos last pulled ${t(T)}${last?` · newest camera check-in ${t(last)}`:''} · next pull ${next}`}}
 function homeAlerts(c,R,upcoming){
   const a=[];const T=now();
   // weather first
   if(R.wind&&R.wind.pop>=40)a.push(['bad',`Rain ${R.wind.pop}% during this hunt`,null,'rain']);
   else if(!c.demo&&c.fc&&c.fc.hours){const h=c.fc.hours.find(h=>h.t>T&&h.t<T+36*HOUR&&(h.pop||0)>=40);if(h)a.push(['warn',`Rain ${h.pop}% around ${fDay(h.t,c.tz)} ${fTime(h.t,c.tz)}`,null,'rain'])}
   if(R.wind&&R.wind.gust>=22)a.push(['warn',`Gusty — up to ${R.wind.gust} mph during this hunt`,'pick','wind']);
-  if(R.wind&&R.wind.shift)a.push(['warn',`Wind shifts ${R.wind.shift.from} → ${R.wind.shift.to} during this hunt`,'pick','wind']);
+  if(R.wind&&R.wind.shift)a.push(['warn',`Wind shifts ${R.wind.shift.from} → ${R.wind.shift.to} around ${fTime(R.wind.shift.at,c.tz)} during this hunt`,'pick','wind']);
   // cameras
   const off=c.cameras.filter(x=>x.status==='Offline');if(off.length)a.push(['bad',`${off.length} camera${off.length>1?'s':''} offline: ${off.map(x=>x.name).join(', ')}`,'cameras','cam']);
   const bat=c.cameras.filter(x=>x.status!=='Offline'&&x.battery!=null&&x.battery<=30);if(bat.length)a.push(['warn',`Low battery: ${bat.map(x=>`${x.name} ${x.battery}%`).join(', ')}`,'cameras','bat']);
@@ -229,7 +234,7 @@ function vPick(){
       <div><label for="mgust">Gusts mph</label><input id="mgust" type="number" inputmode="numeric" min="0" max="80" value="${esc(UI.wx.gust)}" data-act="wxIn" data-k="gust"></div></div>
       <div class="f2"><div><label for="msd">Shifts to (optional)</label><select id="msd" data-act="wxIn" data-k="shiftDir"><option value="">No shift</option>${DIRS.map(d=>`<option ${d===UI.wx.shiftDir?'selected':''}>${d}</option>`).join('')}</select></div>
       <div><label for="msa">At</label><input id="msa" type="time" value="${esc(UI.wx.shiftAt)}" data-act="wxIn" data-k="shiftAt"></div></div>`:''}
-    <div class="row" style="margin-top:14px">${R.wind?`<b>${R.wind.dir} ${R.wind.spd} mph</b><span class="mut">gusts ${R.wind.gust}${R.wind.shift?` · shifts ${R.wind.shift.from}→${R.wind.shift.to}`:''}</span>`:`<b>${wxFor(c).mode==='manual'?'No wind entered':'No forecast yet'}</b>`}${wxChip(c)}</div>
+    <div class="row" style="margin-top:14px">${R.wind?`<b>${R.wind.dir} ${R.wind.spd} mph</b><span class="mut">gusts ${R.wind.gust}${R.wind.shift?` · shifts ${R.wind.shift.from}→${R.wind.shift.to}`:''}</span>`:`<b>${wxFor(c).mode==='manual'?'No wind entered':'No forecast yet'}</b>`}${wxChip(c)}</div>${shiftBanner(c,R)}
     <p class="sm mut" style="margin-top:6px">Window ${fTime(R.w.start,c.tz)}–${fTime(R.w.end,c.tz)}. Wind is the direction it blows from.</p>${agreeLine(c,R.hrs)}${sourcesPanel(c,R.hrs)}
   </section>
   <details class="more card" style="margin-top:12px"><summary>How the fit score works</summary><div class="sm">
@@ -1736,6 +1741,11 @@ function sourcesPanel(c,hrs){const W=windSources(c,hrs);const o=c.fc&&c.fc.obs;i
    ${W?`<p class="sm mut" style="margin:8px 0 4px">Average over this hunt (${fTime(hrs[0].t,c.tz)}–${fTime(hrs[hrs.length-1].t+HOUR,c.tz)}). Picks use the consensus: each hour's direction averaged across every source, speed = the middle value.</p>
    <div class="wlist">${W.list.map(x=>`<div class="wrow ${x.ok?'':'off'}">${windArrow(x.v[0],20)}<b>${esc(x.name)}</b><span>${cardinal(x.v[0])} ${x.v[1]} mph</span><small>${x.ok?'✓':'⚠ '+x.dev+'° off'}</small><i>${esc(x.who)}</i></div>`).join('')}
     <div class="wrow cons">${windArrow(W.cons[0],20)}<b>Consensus</b><span>${cardinal(W.cons[0])} ${W.cons[1]} mph</span><small>${W.agree}/${W.list.length}</small><i>What BuckBase uses</i></div></div>`:''}</details>`}
+function shiftBanner(c,R){if(!R.wind)return '';const sh=R.wind.shift;
+  const unsure=R.hrs.find(h=>h.srcN>=5&&h.agreeN/h.srcN<.6);
+  if(sh)return `<div class="shiftban"><b>↻ Wind shift: ${sh.from} at the start → ${sh.to} by ${fTime(sh.at,c.tz)}</b><span>Picks favor stands that work on both winds${unsure?'. Forecasts also disagree on the timing — it could come earlier.':'.'}</span></div>`;
+  if(unsure)return `<div class="shiftban maybe"><b>↻ Possible wind change around ${fTime(unsure.t,c.tz)}</b><span>Only ${unsure.agreeN} of ${unsure.srcN} forecasts agree on the direction from then on. Have a backup stand in mind.</span></div>`;
+  return ''}
 const wxAuto=c=>!c.wxManual;
 const wxFor=c=>!wxAuto(c)?{...UI.wx,mode:'manual'}:c.demo?{mode:'demo'}:c.fc?{mode:'live'}:{mode:'none'};
 const fcName=c=>{const n=c.fc&&c.fc.models?Object.keys(c.fc.models).length:0;return (c.fc&&c.fc.src==='om'?'Open-Meteo':'National Weather Service')+(n?` + ${n} weather models`:'')};

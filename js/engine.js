@@ -104,9 +104,12 @@ function summarizeWind(hrs){
   // vector mean so N and NW don't average to S
   let x=0,y=0;for(const h of hrs){x+=Math.sin(h.dir*Math.PI/180);y+=Math.cos(h.dir*Math.PI/180)}
   const mean=(Math.atan2(x,y)*180/Math.PI+360)%360;
-  const first=hrs[0].dir,last=hrs[hrs.length-1].dir;
+  const first=hrs[0].dir;
+  // a shift = the first hour the wind has turned 35°+ from where the hunt started and stays turned
+  let shift=null;for(let i=1;i<hrs.length;i++){if(angDiff(first,hrs[i].dir)>=35&&hrs.slice(i).every(h=>angDiff(first,h.dir)>=25)){shift={from:cardinal(first),to:cardinal(hrs[hrs.length-1].dir),at:hrs[i].t,i};break}}
+  if(shift&&shift.from===shift.to)shift=null;
   return {dir:cardinal(mean),deg:mean,spd:Math.round(avg(hrs.map(h=>h.spd))),gust:Math.max(...hrs.map(h=>h.gust||0)),
-    shift:angDiff(first,last)>=45?{from:cardinal(first),to:cardinal(last)}:null,
+    shift,
     pop:hrs[0].pop==null?null:Math.max(...hrs.map(h=>h.pop)),
     tempF:hrs[0].tempF==null?null:[Math.min(...hrs.map(h=>h.tempF)),Math.max(...hrs.map(h=>h.tempF))],
     presTrend:hrs[0].presHpa==null?null:+(hrs[hrs.length-1].presHpa-hrs[0].presHpa).toFixed(1)};
@@ -162,9 +165,14 @@ function scoreStand(camp,stand,ctx){
   const adj=ctx.typeWind===false?{k:0}:typeWindRule(stand.type);
   const raw=hrs.map(h=>stand.wind[cardinal(h.dir)]??0);
   const rs=raw.map(r=>(r===1||r===2)&&adj.k?clamp(r+adj.k,0,5):r);
-  const windAvg=rs.length?avg(rs):null;
-  const windPts=windAvg==null?null:Math.round(50*windAvg/5);
   const ws=summarizeWind(hrs);
+  // when the wind shifts mid-hunt, a box blind holds scent better after the change; a ground blind worse
+  if(ws&&ws.shift&&ctx.typeWind!==false){const k=/box/i.test(stand.type||'')?.5:/ground/i.test(stand.type||'')?-.5:0;if(k)for(let i=ws.shift.i;i<rs.length;i++)rs[i]=clamp(rs[i]+k,0,5)}
+  // a stand must work on BOTH sides of a shift: 60% overall average + 40% the weaker half
+  let windAvg=rs.length?avg(rs):null;
+  const pre=ws&&ws.shift?avg(rs.slice(0,ws.shift.i)):null,post=ws&&ws.shift?avg(rs.slice(ws.shift.i)):null;
+  if(ws&&ws.shift)windAvg=.6*windAvg+.4*Math.min(pre,post);
+  const windPts=windAvg==null?null:Math.round(50*windAvg/5);
   if(windAvg==null){flags.push(['unk','No wind data for this session — wind not evaluated'])}
   else{
     const good=DIRS.filter(d=>stand.wind[d]>=3).sort((a,b)=>stand.wind[b]-stand.wind[a]).map(d=>d+' '+gradeOf(stand.wind[d]));
@@ -173,8 +181,15 @@ function scoreStand(camp,stand,ctx){
     else if(windAvg>=2)reasons.push(['ok',`${ws.dir} wind grades ${g} — workable (best: ${good.join(', ')||'none set'})`]);
     else reasons.push(['bad',`${ws.dir} wind grades ${g} — poor match (best: ${good.join(', ')||'— not set'})`]);
     if(adj.k&&raw.some(r=>r===1||r===2))reasons.push([adj.k>0?'ok':'warn',adj.note]);
-    const badAt=hrs.find((h,i)=>rs[i]<=1&&rs[0]>=2);
-    if(badAt)flags.push(['warn',`Wind turns ${cardinal(badAt.dir)} around ${fTime(badAt.t,camp.tz)} — poor for this stand from then`]);
+    if(ws.shift){const gA=gradeOf(stand.wind[ws.shift.from]),gB=gradeOf(stand.wind[ws.shift.to]);const at=fTime(ws.shift.at,camp.tz);
+      if(post>=3&&pre>=3)reasons.push(['ok',`Works through the wind shift: ${ws.shift.from} ${gA} at the start, ${ws.shift.to} ${gB} from ~${at}`]);
+      else if(post<2)flags.push(['warn',`Wind shifts ${ws.shift.from} → ${ws.shift.to} around ${at} — ${ws.shift.to} grades ${gB} here. Plan to leave or move by then.`]);
+      else if(pre<2)flags.push(['warn',`Starts on a poor wind (${ws.shift.from} ${gA}); gets better after ~${at} when it turns ${ws.shift.to} (${gB})`]);
+      else reasons.push(['ok',`Wind shift ${ws.shift.from} ${gA} → ${ws.shift.to} ${gB} around ${at}`]);
+      if(/box/i.test(stand.type||''))reasons.push(['ok','Box blind — holds your scent better when the wind changes']);
+      if(/ground/i.test(stand.type||''))flags.push(['warn','Ground blind — scent shows more when the wind changes']);}
+    else{const badAt=hrs.find((h,i)=>rs[i]<=1&&rs[0]>=2);
+    if(badAt)flags.push(['warn',`Wind turns ${cardinal(badAt.dir)} around ${fTime(badAt.t,camp.tz)} — poor for this stand from then`]);}
     if(ws.spd<3)flags.push(['unk','Light winds; direction may swirl and be unreliable']);
     if(ws.gust>=22)flags.push(['warn',`Gusts to ${ws.gust} mph`]);
   }
