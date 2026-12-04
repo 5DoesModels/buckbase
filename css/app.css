@@ -814,3 +814,8 @@ main.pagein{animation:pagein .3s ease-out both}
 .tg-r{margin-top:3px}.tg-r b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:sticky;left:0;background:var(--bg);padding-right:4px}
 .tg-r i{display:grid;place-items:center;height:28px;border-radius:5px;font-style:normal;font-size:11px;font-weight:700;color:#fff;background:color-mix(in srgb,var(--cu) calc(var(--a)*100%),var(--surf2))}
 .tg-r span{font-size:13px;font-weight:700;text-align:right}
+.tg-r i{color:var(--ink)}
+.tg-r i[style*="--a:0."]{color:var(--ink)}
+.tg-r i.hi{background:#C2410C;color:#fff;box-shadow:0 0 0 1.5px #7C2D12 inset}
+.tg-r i.top{background:#9A1F0B;color:#fff;font-size:12px;box-shadow:0 0 0 2px #F2C14E;animation:topglow 1.8s ease-in-out infinite}
+@keyframes topglow{50%{box-shadow:0 0 0 2px #F2C14E,0 0 10px 2px rgba(242,193,78,.7)}}

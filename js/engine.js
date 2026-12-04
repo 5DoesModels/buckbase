@@ -140,14 +140,16 @@ function standActivity(camp,stand,refMs){
   const campDps=sits.length?sum(sits.map(r=>r.deer||0))/sits.length:0;
   const dps=mine.length?sum(mine.map(r=>r.deer||0))/mine.length:null;
   const cam=camp.cameras.find(c=>c.standId===stand.id);
-  let camRate=null,camAvg=null;
+  let camRate=null,camAvg=null,v7=0;
   if(cam){
-    const det=c=>camp.records.filter(r=>r.kind==='camera'&&r.cameraId===c.id&&r.species==='Deer'&&r.t>=refMs-14*DAY&&r.t<refMs).length;
+    // deer VISITS (photos ≤15 min apart on one camera count once); the last 7 days count double
+    const visits=c=>{const rs=camp.records.filter(r=>r.kind==='camera'&&r.cameraId===c.id&&r.species==='Deer'&&r.t>=refMs-14*DAY&&r.t<refMs).sort((a,b)=>a.t-b.t);
+      let w=0,n7=0,last=-Infinity;for(const r of rs){if(r.t-last>15*MIN){const recent=r.t>=refMs-7*DAY;w+=recent?2:1;if(recent)n7++}last=r.t}return {w,n7}};
     const up=c=>Math.max(0,Math.min(14,c.uptimeDays14??14));
-    if(up(cam)>=3)camRate=det(cam)/up(cam);
-    const rates=camp.cameras.filter(c=>up(c)>=3).map(c=>det(c)/up(c));camAvg=avg(rates);
+    if(up(cam)>=3){const v=visits(cam);camRate=v.w/up(cam);v7=v.n7}
+    const rates=camp.cameras.filter(c=>c.standId&&up(c)>=3).map(c=>visits(c).w/up(c));camAvg=avg(rates);
   }
-  return {sits:mine.length,dps,campDps,cam,camRate,camAvg};
+  return {sits:mine.length,dps,campDps,cam,camRate,camAvg,v7};
 }
 function scoreStand(camp,stand,ctx){
   const {hrs,ymd,session,w,now}=ctx;
@@ -185,14 +187,16 @@ function scoreStand(camp,stand,ctx){
     reasons.push([a.dps>=a.campDps?'ok':'unk',`${a.dps.toFixed(1)} deer per sit over ${a.sits} recent sits (camp ${a.campDps.toFixed(1)})`]);}
   else if(a.sits>0)reasons.push(['unk',`Only ${a.sits} sit${a.sits>1?'s':''} logged in 30 days — too few to weigh`]);
   if(a.camRate!=null){sig.push(clamp(10+10*(a.camRate-a.camAvg)/Math.max(a.camAvg,.3),0,20));
-    reasons.push([a.camRate>=a.camAvg?'ok':'unk',`Camera: ${a.camRate.toFixed(1)} deer detections/day over 14 days (detections, not unique deer)`]);}
+    reasons.push([a.camRate>=a.camAvg?'ok':'unk',a.camRate>=a.camAvg*1.5&&a.v7?`Busy camera: ${a.v7} deer visits in 7 days — well above your other stands`:a.camRate<a.camAvg*.5?`Quiet camera: ${a.v7} deer visit${a.v7===1?'':'s'} in 7 days — below your other stands`:`Camera: ${a.v7} deer visit${a.v7===1?'':'s'} in 7 days (about average)`]);}
   else if(a.cam)flags.push(['unk',`${a.cam.name} has too little uptime to compare`]);
   const actPts=sig.length?Math.round(avg(sig)):10;
   if(!sig.length)reasons.push(['unk','Not enough activity data — scored neutral']);
   // pressure
   const recent=camp.records.filter(r=>r.kind==='sit'&&r.standId===stand.id&&r.t<w.start&&r.t>=w.start-3*DAY).length;
-  const restPts=clamp(10-5*recent,0,10);
+  const kill=camp.records.filter(r=>r.harvest&&r.standId===stand.id&&r.t<w.start&&r.t>=w.start-7*DAY).sort((a,b)=>b.t-a.t)[0];
+  const restPts=clamp(10-5*recent-(kill?6:0),0,10);
   if(recent)flags.push(['warn',`Hunted ${recent}× in the last 3 days`]);
+  if(kill)flags.push(['warn',`Deer killed here ${Math.max(1,Math.round((w.start-kill.t)/DAY))} day${Math.round((w.start-kill.t)/DAY)>1?'s':''} ago — may be pressured`]);
   // access
   if(resv&&resv.by===camp.me)reasons.push(['ok','Reserved by you']);
   const leave=session==='AM'?w.start-(stand.travel||0)*MIN-15*MIN:null;

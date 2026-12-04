@@ -218,5 +218,5 @@ function loadStore(){
   return s;
 }
 function freshStore(){return {v:5,signedIn:false,campId:null,prefs:{theme:'system'},camps:[buildDemoCamp()],ui:{}}}
-function persist(){try{localStorage.setItem(STORE_KEY,JSON.stringify(STORE,(k,v)=>k==='records'&&Array.isArray(v)?v.filter(r=>r.src!=='tactacam'):v))}catch(e){}}
+function persist(){try{localStorage.setItem(STORE_KEY,JSON.stringify(STORE,(k,v)=>k==='records'&&Array.isArray(v)?v.filter(r=>r.src!=='tactacam'):k==='_heat'||k==='_heatK'||k==='_rt'?undefined:v))}catch(e){}}
 function newId(p){return p+Date.now().toString(36)+Math.floor(Math.random()*1e4).toString(36)}

@@ -136,16 +136,17 @@ function standTimeGrid(c,V,title){
   const lab=['12a','2a','4a','6a','8a','10a','12p','2p','4p','6p','8p','10p'];
   return `<section class="sec"><div class="sech"><h2>${esc(title)}</h2></div>
    <div class="tgrid" role="table" aria-label="${esc(title)}"><div class="tg-h" role="row"><span></span>${lab.map((l,i)=>`<span class="${lh&&(i*2+1<lh[0]||i*2>lh[1])?'dark':''}">${l}</span>`).join('')}<span>All</span></div>
-   ${list.map(r=>`<div class="tg-r" role="row"><b>${esc(r.name)}</b>${r.b.map((v,i)=>`<i style="--a:${v?(.18+.82*v/mx).toFixed(2):0}" title="${esc(r.name)} ${lab[i]}–${lab[(i+1)%12]}: ${v} visit${v===1?'':'s'}">${v||''}</i>`).join('')}<span>${r.n}</span></div>`).join('')}</div>
+   ${list.map(r=>`<div class="tg-r" role="row"><b>${esc(r.name)}</b>${r.b.map((v,i)=>`<i class="${v&&v===mx?'top':v>=Math.max(2,.6*mx)?'hi':''}" style="--a:${v?(.12+.6*v/mx).toFixed(2):0}" title="${esc(r.name)} ${lab[i]}–${lab[(i+1)%12]}: ${v} visit${v===1?'':'s'}">${v||''}</i>`).join('')}<span>${r.n}</span></div>`).join('')}</div>
    <p class="sm mut" style="margin-top:6px">Each square is deer visits in that 2-hour block. Grey hours are outside legal shooting light. Darker = more.</p></section>`}
 /* ============ STAND PICKER ============ */
 /* Hot / cold streaks and other heads-ups for one stand, from camera photos and the kill log. */
-function heatMap(c){const T=now();const k=c._heatK;if(c._heat&&k===c.records.length+'|'+Math.floor(T/HOUR))return c._heat;
+const HEATC=new Map(),ROUTEC=new Map(); // caches kept out of the saved camp
+function heatMap(c){const T=now();const key=c.records.length+'|'+Math.floor(T/HOUR);const hc=HEATC.get(c.id);if(hc&&hc.key===key)return hc.v;
   const week={},most={},last={},buck={};const deer=c.records.filter(r=>r.kind==='camera'&&r.standId&&r.species==='Deer');
   for(const v of visitsOf(deer.filter(r=>r.t>T-7*DAY))){week[v.standId]=(week[v.standId]||0)+1;most[v.standId]=Math.max(most[v.standId]||0,v.n)}
   for(const r of deer){last[r.standId]=Math.max(last[r.standId]||0,r.t);if((r.labels||[]).includes('Buck')&&r.t>T-7*DAY&&(!buck[r.standId]||r.t>buck[r.standId].t))buck[r.standId]=r}
   const camSt=new Set(c.cameras.filter(x=>x.standId).map(x=>x.standId));const vals=[...camSt].map(id=>week[id]||0).sort((a,b)=>a-b);
-  const hot=vals.length>=3?vals[Math.floor(vals.length*.75)]:Infinity;c._heat={week,most,last,buck,camSt,hot,n:vals.length};c._heatK=c.records.length+'|'+Math.floor(T/HOUR);return c._heat}
+  const hot=vals.length>=3?vals[Math.floor(vals.length*.75)]:Infinity;const v={week,most,last,buck,camSt,hot,n:vals.length};HEATC.set(c.id,{key,v});return v}
 function standHeat(c,s){const H=heatMap(c),T=now(),out=[];
   const kill=allKills(c).find(k=>k.standId===s.id&&k.t>T-10*DAY);if(kill)out.push(['bad','🎯',`Deer killed here ${fAgo(kill.t)}${kill.by?' by '+kill.by:''} — may be pressured`]);
   if(!H.camSt.has(s.id)){out.push(['mut','📷','No camera here — no photo data']);return out}
@@ -307,7 +308,7 @@ function vWildlife(){
     const sits=c.records.filter(r=>r.kind==='sit'&&r.t>=t-45*DAY);
     const per=c.stands.map(s=>{const m=sits.filter(r=>r.standId===s.id);return {s,n:m.length,d:sum(m.map(r=>r.deer)),dps:m.length?sum(m.map(r=>r.deer))/m.length:0}}).filter(x=>x.n).sort((a,b)=>b.dps-a.dps||b.n-a.n);
     const pm=Math.max(.1,...per.map(x=>x.dps));
-    const wkN=Array(7).fill(0),wkD=Array(7).fill(0);for(let d=0;d<30;d++)wkN[weekdayOf(t-d*DAY,c.tz)]++;det.forEach(r=>wkD[weekdayOf(r.t,c.tz)]++);
+    const cov=new Set(c.records.filter(r=>r.kind==='camera'&&r.t>=since&&r.species!=='Untagged').map(r=>ymdOf(r.t,c.tz)));const wkN=Array(7).fill(0),wkD=Array(7).fill(0);for(let d=0;d<30;d++){const tt=t-d*DAY;if(cov.has(ymdOf(tt,c.tz)))wkN[weekdayOf(tt,c.tz)]++}det.forEach(r=>wkD[weekdayOf(r.t,c.tz)]++);const covL=[...cov].sort();
     const wk=wkD.map((v,i)=>v/Math.max(1,wkN[i]));const wm=Math.max(.1,...wk);
     const byW={};sits.forEach(r=>{const k=r.wx?.dir||'?';(byW[k]=byW[k]||[]).push(r.deer)});
     body=`<p class="mut">Where and when deer have appeared over time. Counts are corrected for effort where the data allows.</p>
@@ -318,8 +319,8 @@ function vWildlife(){
      <p class="sm mut" style="margin-top:6px">${det.length} deer visits (${det0.length} photos) from ${c.cameras.length} cameras. Cameras record all night; hunters do not — so these are not directly comparable to stand sightings.</p></section>
     <section class="sec"><div class="sech"><h2>Deer seen per sit · 45 days</h2>${prov('demo')}</div><div class="bars">${per.slice(0,12).map(x=>`<div class="bar"><a href="#stand-${esc(x.s.id)}">${esc(x.s.name)}</a><div class="tr"><i class="${x.n<3?'lo':''}" style="width:${100*x.dps/pm}%"></i></div><span class="v">${x.dps.toFixed(1)} <span class="mut sm">(${x.n} sit${x.n>1?'s':''})</span></span></div>`).join('')}</div>
      <div class="legend"><span><i style="background:var(--ink)"></i>3+ sits</span><span><i style="background:repeating-linear-gradient(90deg,var(--ink2) 0 3px,transparent 3px 6px)"></i>Under 3 sits — weak evidence</span></div></section>
-    <section class="sec"><div class="sech"><h2>Deer visits per day, by weekday</h2></div><div class="bars">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=>`<div class="bar"><span>${d}</span><div class="tr"><i style="width:${100*wk[i]/wm}%"></i></div><span class="v">${wk[i].toFixed(1)}</span></div>`).join('')}</div>
-     <p class="sm mut" style="margin-top:6px">Divided by how many of each weekday fell in the period.</p></section>
+    <section class="sec"><div class="sech"><h2>Deer visits per day, by weekday</h2></div><div class="bars">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=>`<div class="bar"><span>${d}</span><div class="tr"><i style="width:${100*wk[i]/wm}%"></i></div><span class="v">${wkN[i]?wk[i].toFixed(1):'—'}</span></div>`).join('')}</div>
+     <p class="sm mut" style="margin-top:6px">Divided by how many of each weekday have tagged photos${covL.length?` (${esc(fDay(Date.parse(covL[0]+'T12:00:00'),c.tz))} – ${esc(fDay(Date.parse(covL[covL.length-1]+'T12:00:00'),c.tz))})`:''}. A weekday with no tagged photos yet shows —.</p></section>
     ${standTimeGrid(c,VV,'Deer at each stand, by time of day · 30 days')}
     <section class="sec"><div class="sech"><h2>Deer on camera by wind · 30 days</h2></div><div class="bars">${DIRS.map(d=>{const n=cw[d]||0,share=(wxDays[d]||0)/wxTot;return `<div class="bar"><span>${d}</span><div class="tr"><i style="width:${100*n/cwm}%"></i></div><span class="v">${n} <span class="mut sm">${share?'· wind '+Math.round(share*100)+'% of the time':''}</span></span></div>`}).join('')}</div>
      <p class="sm mut" style="margin-top:6px">Wind is what each camera recorded at the photo (where it blows from). A wind that blew more often will show more deer, so compare each bar with how often that wind blew.</p></section>
@@ -1498,8 +1499,8 @@ async function initLiveMap(c){
 }
 /* ---- route from camp to a stand ---- */
 function standRoute(c,s){const cp=campPt(c);if(!cp||!s||s.lat==null)return null;const k=[cp.lat,cp.lng,s.lat,s.lng,(c.geo.lines||[]).length].join();
-  c._rt=c._rt||{};if(c._rt[k]!==undefined)return c._rt[k];const r=routeOnTrails(c.geo,cp,{lat:s.lat,lng:s.lng})||{pts:[[cp.lng,cp.lat],[s.lng,s.lat]],onTrail:0,off:+distMi(cp,s).toFixed(2),mi:+distMi(cp,s).toFixed(2),direct:+distMi(cp,s).toFixed(2)};
-  return c._rt[k]=r}
+  const RT=ROUTEC.get(c.id)||ROUTEC.set(c.id,{}).get(c.id);if(RT[k]!==undefined)return RT[k];const r=routeOnTrails(c.geo,cp,{lat:s.lat,lng:s.lng})||{pts:[[cp.lng,cp.lat],[s.lng,s.lat]],onTrail:0,off:+distMi(cp,s).toFixed(2),mi:+distMi(cp,s).toFixed(2),direct:+distMi(cp,s).toFixed(2)};
+  return RT[k]=r}
 function routeGeo(c){const s=UI.routeTo&&standById(c,UI.routeTo);const r=s&&standRoute(c,s);return {type:'FeatureCollection',features:r?[{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:r.pts}}]:[]}}
 function routeCard(c){const s=UI.routeTo&&standById(c,UI.routeTo);if(!s)return '';const cp=campPt(c);
   if(s.lat==null)return `<div class="rcard">${SI.unk} <b>${esc(s.name)}</b> isn't on the map yet. Open the stand → Edit stand → paste its coordinates.</div>`;
